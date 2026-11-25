@@ -250,11 +250,12 @@ export const ADMIN_HTML = String.raw`<!doctype html>
   </div>
 
   <div id="abb-card" class="card" style="display:none">
-    <h2>AudioBookBay → Real-Debrid</h2>
-    <p class="muted" style="margin-top:0">Search AudioBookBay, send a release to Real-Debrid, and have pCloud fetch the finished files straight into a library. Multi-file releases are added one file at a time so nothing arrives as a rar. No AudioBookBay account is needed: the info hash is public and that's all Real-Debrid wants.</p>
+    <h2>AudioBookBay grabs</h2>
+    <p class="muted" style="margin-top:0">Search AudioBookBay, send a release to TorBox or Real-Debrid, and have pCloud fetch the finished files straight into a library. Multi-file releases are added one file at a time so nothing arrives as a rar. No AudioBookBay account is needed: the info hash is public and that's all the torrent service wants.</p>
     <details id="abb-settings">
-      <summary>Real-Debrid account</summary>
+      <summary>Torrent service</summary>
       <div class="upload-row" style="margin-top:0.5rem">
+        <input type="password" id="abb-tb" placeholder="TorBox API key (torbox.app/settings)" autocomplete="new-password" />
         <input type="password" id="abb-rd" placeholder="Real-Debrid API token (real-debrid.com/apitoken)" autocomplete="new-password" />
         <button id="abb-save">Save</button>
         <button class="secondary" id="abb-test">Test</button>
@@ -282,8 +283,8 @@ export const ADMIN_HTML = String.raw`<!doctype html>
     </div>
     <div id="abb-results"></div>
     <details id="abb-rd" style="margin-top:0.75rem">
-      <summary>On Real-Debrid <span id="abb-rd-count" class="muted"></span></summary>
-      <p class="muted" style="margin:0.4rem 0">Grabs run in this browser tab. If a tab was closed mid-grab the torrents are still here — <b>Finish</b> collects a completed one into the library, <b>Watch</b> resumes waiting for one that's still downloading, <b>Delete</b> removes it from Real-Debrid.</p>
+      <summary>On <span class="abb-debrid-name">Real-Debrid</span> <span id="abb-rd-count" class="muted"></span></summary>
+      <p class="muted" style="margin:0.4rem 0">Grabs run in this browser tab. If a tab was closed mid-grab the torrents are still here — <b>Finish</b> collects a completed one into the library, <b>Watch</b> resumes waiting for one that's still downloading, <b>Delete</b> removes it from <span class="abb-debrid-name">Real-Debrid</span>.</p>
       <div id="abb-rd-list" class="muted">Not loaded.</div>
       <button class="secondary" id="abb-rd-refresh" style="margin-top:0.4rem">Refresh</button>
     </details>
@@ -2207,22 +2208,29 @@ function abbLibraryIdForFolder(folderId) {
   return opt ? opt.dataset.libraryId : null;
 }
 
+// The torrent service grabs go through (settings' debridName): TorBox when
+// its key is set, else Real-Debrid (2026-11-26).
+let DEBRID = 'Real-Debrid';
+
 async function abbLoadSettings() {
   const st = document.getElementById('abb-settings-status');
   try {
     const s = await api('/api/admin/abb/settings');
+    if (s.debridName) DEBRID = s.debridName;
+    document.querySelectorAll('.abb-debrid-name').forEach((el) => { el.textContent = DEBRID; });
     document.getElementById('abb-rd').placeholder = s.rdTokenSet ? 'Real-Debrid API token (saved — leave blank to keep)' : 'Real-Debrid API token (real-debrid.com/apitoken)';
+    document.getElementById('abb-tb').placeholder = s.tbTokenSet ? 'TorBox API key (saved — leave blank to keep)' : 'TorBox API key (torbox.app/settings)';
     if (!s.canEdit) {
-      for (const id of ['abb-rd', 'abb-save']) document.getElementById(id).disabled = true;
+      for (const id of ['abb-rd', 'abb-tb', 'abb-save']) document.getElementById(id).disabled = true;
       st.textContent = 'Only the tenant owner can change this.';
     } else if (s.encryptionConfigured === false) {
       document.getElementById('abb-settings').open = true;
       st.textContent = 'The server has no SETTINGS_KEY secret, so credentials can\'t be stored. Run: openssl rand -base64 32 | npx wrangler secret put SETTINGS_KEY';
-    } else if (!s.rdTokenSet) {
+    } else if (!s.debrid) {
       document.getElementById('abb-settings').open = true;
-      st.textContent = 'Add a Real-Debrid API token to grab releases.';
+      st.textContent = 'Add a TorBox API key or a Real-Debrid token to grab releases.';
     } else {
-      st.textContent = 'Real-Debrid token saved.';
+      st.textContent = 'Grabs go through ' + DEBRID + '.' + (s.tbTokenSet && s.rdTokenSet ? ' (A Real-Debrid token is saved too; TorBox is used while its key is set.)' : '');
     }
   } catch (e) {
     st.textContent = 'Could not load settings: ' + e.message;
@@ -2240,9 +2248,10 @@ async function abbSaveSettings() {
       // Only the Real-Debrid token; the ABB login fields were dropped from the
       // UI on 2026-09-02 (the hash is public, a member login adds nothing).
       // Blank fields are left alone server-side, so any stored login stays.
-      body: JSON.stringify({ rdToken: document.getElementById('abb-rd').value }),
+      body: JSON.stringify({ rdToken: document.getElementById('abb-rd').value, tbToken: document.getElementById('abb-tb').value }),
     });
     document.getElementById('abb-rd').value = '';
+    document.getElementById('abb-tb').value = '';
     st.textContent = 'Saved.';
     await abbLoadSettings();
   } catch (e) {
@@ -2260,6 +2269,7 @@ async function abbTestSettings() {
     const r = await api('/api/admin/abb/settings/test', { method: 'POST' });
     const parts = [];
     parts.push('AudioBookBay: ' + (!r.abb.configured ? 'not configured (anonymous search only)' : r.abb.ok ? 'login OK' : 'FAILED — ' + r.abb.error));
+    if (r.tb) parts.push('TorBox: ' + (!r.tb.configured ? 'no key' : r.tb.ok ? 'OK' + (r.tb.premiumUntil ? ', paid until ' + new Date(r.tb.premiumUntil).toLocaleDateString() : '') + (r.tb.error ? ' — ' + r.tb.error : '') : 'FAILED — ' + r.tb.error));
     parts.push('Real-Debrid: ' + (!r.rd.configured ? 'no token' : r.rd.ok ? 'OK as ' + r.rd.username + (r.rd.premiumUntil ? ', premium until ' + new Date(r.rd.premiumUntil).toLocaleDateString() : '') + (r.rd.error ? ' — ' + r.rd.error : '') : 'FAILED — ' + r.rd.error));
     st.textContent = parts.join(' · ');
   } catch (e) {
@@ -2348,7 +2358,7 @@ function abbRenderResults(results, out) {
       if (res.infoHash) {
         const c = document.createElement('span');
         c.className = 'abb-cached';
-        c.title = 'Magnet is cached — Real-Debrid gets it without a trip to AudioBookBay';
+        c.title = 'Magnet is cached — ' + DEBRID + ' gets it without a trip to AudioBookBay';
         c.textContent = '⚡ cached';
         tr.children[1].querySelector('.abb-ext').after(c);
       }
@@ -3108,7 +3118,7 @@ async function abbLoadCatalog() {
     const ex = document.getElementById('abb-cat-explain');
     ex.innerHTML = '';
     const p1 = document.createElement('span');
-    p1.innerHTML = 'Every post is <b>listed</b> first — title, cover, size, from the category pages — and only later <b>opened</b> to read its info hash, which is what "with a magnet" counts and what Real-Debrid needs. That second visit is one page fetch per post, hence the gap: ' + c.pending.toLocaleString() + ' posts still await it. A post without a magnet still shows in search; grabbing it just costs one live fetch first.';
+    p1.innerHTML = 'Every post is <b>listed</b> first — title, cover, size, from the category pages — and only later <b>opened</b> to read its info hash, which is what "with a magnet" counts and what ' + DEBRID + ' needs. That second visit is one page fetch per post, hence the gap: ' + c.pending.toLocaleString() + ' posts still await it. A post without a magnet still shows in search; grabbing it just costs one live fetch first.';
     ex.appendChild(p1);
 
     // ── who is doing the work ──
@@ -3243,7 +3253,7 @@ async function abbLoadRdList() {
   const groups = abbRdShowAll ? all : all.filter((g) => !abbLooksVideo(g.filename));
   count.textContent = all.length ? '(' + groups.length + (hidden.length ? ' + ' + hidden.length + ' video' : '') + ')' : '';
   box.innerHTML = '';
-  if (!groups.length) box.appendChild(Object.assign(document.createElement('div'), { className: 'muted', textContent: all.length ? 'Nothing audiobook-looking on Real-Debrid.' : 'Nothing on Real-Debrid.' }));
+  if (!groups.length) box.appendChild(Object.assign(document.createElement('div'), { className: 'muted', textContent: all.length ? 'Nothing audiobook-looking on ' + DEBRID + '.' : 'Nothing on ' + DEBRID + '.' }));
   if (hidden.length || abbRdShowAll) {
     const t = document.createElement('button');
     t.className = 'secondary'; t.style.margin = '0.3rem 0';
@@ -3315,7 +3325,7 @@ async function abbResumeGroup(g, folderId, listEl, pick) {
   // results, not at the bottom of an 80-row account list.
   document.getElementById('abb-active').style.display = '';
   document.getElementById('abb-active').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  const row = appendUploadRow(listEl, g.filename, 'Checking on Real-Debrid…');
+  const row = appendUploadRow(listEl, g.filename, 'Checking on ' + DEBRID + '…');
   try {
     const infos = [];
     for (const t of g.live) {
@@ -3349,7 +3359,7 @@ async function abbResumeGroup(g, folderId, listEl, pick) {
     }
     const missing = chosen.filter((f) => !byFile.has(f.id));
     if (missing.length) {
-      row.setStatus('Adding ' + missing.length + ' torrent(s) to Real-Debrid…');
+      row.setStatus('Adding ' + missing.length + ' torrent(s) to ' + DEBRID + '…');
       const magnet = 'magnet:?xt=urn:btih:' + hash + '&dn=' + encodeURIComponent(g.filename);
       for (let i = 0; i < missing.length; i++) {
         const f = missing[i];
@@ -3384,7 +3394,7 @@ async function abbResumeGroup(g, folderId, listEl, pick) {
     for (const p of plan) { const tid = byFile.get(p.id); if (!byTorrent.has(tid)) byTorrent.set(tid, p.dest); }
     const torrents = [...byTorrent].map(([id, dest]) => ({ id, dest }));
     if (!torrents.length) throw new Error('Nothing to track');
-    row.setStatus(torrents.length + ' torrent(s) on Real-Debrid — waiting for download');
+    row.setStatus(torrents.length + ' torrent(s) on ' + DEBRID + ' — waiting for download');
     await abbTrackTorrents(torrents, folderId, listEl, row, { hash: groupHash, title: groupName });
   } catch (e) {
     row.fail(e.message || String(e));
@@ -3439,7 +3449,7 @@ async function abbGrab(res, folderId, listEl) {
       body: JSON.stringify(res.magnet ? { magnet: res.magnet } : { url: res.url }),
     });
     if (m.error) throw new Error(m.error);
-    row.setStatus('Asking Real-Debrid what\'s in it…');
+    row.setStatus('Asking ' + DEBRID + ' what\'s in it…');
     const peek = await api('/api/admin/abb/torrents', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ magnet: m.magnet, inspect: true }),
     });
@@ -3476,7 +3486,7 @@ async function abbGrab(res, folderId, listEl) {
       }
     }
     const plan = abbPlanDest(dest, chosen);
-    row.setStatus('Adding ' + plan.length + ' torrent(s) to Real-Debrid…');
+    row.setStatus('Adding ' + plan.length + ' torrent(s) to ' + DEBRID + '…');
     // One torrent per file, two at a time — RD caps active torrents, each
     // add costs ~10 API calls, and four in parallel drew a 429 (2026-09-02).
     // A failed add gets its own Retry, which re-adds just that file and
@@ -3485,7 +3495,7 @@ async function abbGrab(res, folderId, listEl) {
     const retryAdd = (p) => {
       const r = appendUploadRow(listEl, '  ↳ ' + p.dest, '');
       const retry = () => {
-        r.setStatus('Adding to Real-Debrid…');
+        r.setStatus('Adding to ' + DEBRID + '…');
         abbAddPaced(m.magnet, p.id, r, 'Adding')
           .then((a) => { removeBtn(); return abbTrackTorrents([{ id: a.id, dest: p.dest }], folderId, listEl, r, { hash, title: m.title }); })
           .then(() => abbLoadRdList())
@@ -3507,8 +3517,8 @@ async function abbGrab(res, folderId, listEl) {
       row.setStatus('Added ' + torrents.length + ' / ' + plan.length + ' torrent(s)…');
       if (i + 1 < plan.length) await abbSleep(RD_ADD_PACE_MS);
     }
-    if (!torrents.length) throw new Error('Nothing could be added to Real-Debrid');
-    row.setStatus(torrents.length + ' torrent(s) on Real-Debrid — waiting for download');
+    if (!torrents.length) throw new Error('Nothing could be added to ' + DEBRID + '');
+    row.setStatus(torrents.length + ' torrent(s) on ' + DEBRID + ' — waiting for download');
     return await abbTrackTorrents(torrents, folderId, listEl, row, { hash, title: m.title });
   } catch (e) {
     row.fail(e.message || String(e));
@@ -3530,7 +3540,7 @@ async function abbTrackTorrents(torrents, folderId, listEl, row, source) {
     // RD itself would otherwise sit on it indefinitely.
     const interval = Math.max(4000, torrents.length * 600);
     const STALL_MS = 20 * 60 * 1000;
-    const pending = new Map(torrents.map((t) => [t.id, { row: appendUploadRow(listEl, '  ↳ ' + t.dest, 'Queued on Real-Debrid'), dest: t.dest, lastProgress: -1, lastChangeAt: Date.now() }]));
+    const pending = new Map(torrents.map((t) => [t.id, { row: appendUploadRow(listEl, '  ↳ ' + t.dest, 'Queued on ' + DEBRID + ''), dest: t.dest, lastProgress: -1, lastChangeAt: Date.now() }]));
     const fetches = [];
     let needsScan = false;
     let cancelled = false;
@@ -3546,7 +3556,7 @@ async function abbTrackTorrents(torrents, folderId, listEl, row, source) {
         for (const [, p] of pending) p.row.fail('Cancelled');
         pending.clear();
         removeCancel();
-        row.fail('Cancelled — torrents left on Real-Debrid (resume from the On Real-Debrid panel)');
+        row.fail('Cancelled — torrents left on ' + DEBRID + ' (resume from the On ' + DEBRID + ' panel)');
         return false;
       }
       for (const [id, p] of [...pending]) {
@@ -3556,19 +3566,19 @@ async function abbTrackTorrents(torrents, folderId, listEl, row, source) {
         if (st.error && !st.downloads) { p.row.fail(st.error); pending.delete(id); continue; }
         if (st.progress !== p.lastProgress) { p.lastProgress = st.progress; p.lastChangeAt = Date.now(); }
         else if (st.status !== 'downloaded' && Date.now() - p.lastChangeAt > STALL_MS) {
-          p.row.fail('No progress for 20 min (' + (st.seeders || 0) + ' seeders) — gave up; it is still on Real-Debrid to retry later');
+          p.row.fail('No progress for 20 min (' + (st.seeders || 0) + ' seeders) — gave up; it is still on ' + DEBRID + ' to retry later');
           pending.delete(id); continue;
         }
         if (st.status === 'downloaded' && st.downloads) {
           pending.delete(id);
-          p.row.complete('Ready on Real-Debrid');
+          p.row.complete('Ready on ' + DEBRID + '');
           // Hand each direct link to pCloud at the planned path; delete the
           // torrent once it lands.
           fetches.push((async () => {
             for (const d of st.downloads) {
               if (!d.isAudio && !d.isArchive) continue;
               if (d.ext === 'rar' || d.ext === '7z') {
-                appendUploadRow(listEl, '  ↳ ' + d.filename, '').fail('Real-Debrid produced a ' + d.ext + ' — can\'t extract server-side. Download it and use the browser upload instead.');
+                appendUploadRow(listEl, '  ↳ ' + d.filename, '').fail('' + DEBRID + ' produced a ' + d.ext + ' — can\'t extract server-side. Download it and use the browser upload instead.');
                 continue;
               }
               const registered = await fetchUrlToPcloud(folderId, d.download, p.dest, listEl, source);
@@ -3832,7 +3842,7 @@ async function abbAddPaced(magnet, fileId, row, label) {
       const wait = abbRateLimited(e.message) ? RD_RETRY_WAITS_MS[attempt] : null;
       if (wait == null) throw e;
       for (let left = Math.round(wait / 1000); left > 0; left--) {
-        row.setStatus(label + ' — Real-Debrid is rate-limiting, retrying in ' + left + 's');
+        row.setStatus(label + ' — ' + DEBRID + ' is rate-limiting, retrying in ' + left + 's');
         await abbSleep(1000);
       }
     }

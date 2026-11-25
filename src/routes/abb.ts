@@ -12,9 +12,9 @@ import {
 } from '../lib/abb-catalog';
 import { sealSecret, openSecret, secretsConfigured } from '../lib/secret-box';
 import { wharfConfigured } from '../lib/wharf';
-import {
-  rdUser, rdInfo, rdAddMagnet, rdSelectFiles, rdDelete, rdUnrestrict, rdWaitForFiles,
-  audioFiles, extOf, AUDIO_EXT, ARCHIVE_EXT, RD_FAILED, rdList } from '../lib/realdebrid';
+import { rdUser, audioFiles, extOf, AUDIO_EXT, ARCHIVE_EXT } from '../lib/realdebrid';
+import { makeDebrid, DEBRID_NAMES, type Debrid, type DebridKind } from '../lib/debrid';
+import { tbUser, torrentPart } from '../lib/torbox';
 
 // AudioBookBay → Real-Debrid → pCloud. Mounted at /api/admin/abb.
 //
@@ -59,25 +59,33 @@ function catalogNode(c: Context<{ Bindings: Env; Variables: AuthVars }>, given: 
   return String(given ?? '').trim().slice(0, 40);
 }
 
-const K = { user: 'abb_username', pass: 'abb_password', rd: 'rd_token', cookie: 'abb_cookie' } as const;
+const K = { user: 'abb_username', pass: 'abb_password', rd: 'rd_token', tb: 'torbox_token', cookie: 'abb_cookie' } as const;
 
-type Creds = { abbUsername: string | null; abbPassword: string | null; rdToken: string | null };
+type Creds = { abbUsername: string | null; abbPassword: string | null; rdToken: string | null; tbToken: string | null };
 
 // Password, token and session cookie are encrypted at rest (secret-box);
 // the username is not a secret and stays readable.
 async function loadCreds(env: Env, tenantId: string): Promise<Creds> {
-  const [abbUsername, abbPassword, rdToken] = await Promise.all([
+  const [abbUsername, abbPassword, rdToken, tbToken] = await Promise.all([
     getTenantSetting(env, tenantId, K.user),
     getTenantSetting(env, tenantId, K.pass).then((v) => openSecret(env, v)),
     getTenantSetting(env, tenantId, K.rd).then((v) => openSecret(env, v)),
+    getTenantSetting(env, tenantId, K.tb).then((v) => openSecret(env, v)),
   ]);
-  return { abbUsername, abbPassword, rdToken };
+  return { abbUsername, abbPassword, rdToken, tbToken };
 }
 
-async function requireRd(env: Env, tenantId: string): Promise<string> {
-  const t = await openSecret(env, await getTenantSetting(env, tenantId, K.rd));
-  if (!t) throw new Error('Real-Debrid API token not set — add it under AudioBookBay settings');
-  return t;
+// The service grabs go through: TorBox when its key is set, else
+// Real-Debrid (2026-11-26: Joseph moved to TorBox when RD lapsed).
+function debridKind(creds: Creds): DebridKind | null {
+  return creds.tbToken ? 'torbox' : creds.rdToken ? 'realdebrid' : null;
+}
+
+async function requireDebrid(env: Env, tenantId: string): Promise<Debrid> {
+  const creds = await loadCreds(env, tenantId);
+  if (creds.tbToken) return makeDebrid('torbox', creds.tbToken);
+  if (creds.rdToken) return makeDebrid('realdebrid', creds.rdToken);
+  throw new Error('No TorBox or Real-Debrid key set: add one under AudioBookBay settings');
 }
 
 // Cached ABB session if fresh; otherwise log in (when credentials exist) and
@@ -139,6 +147,11 @@ abbRoutes.get('/settings', async (c) => {
     abbUsername: creds.abbUsername ?? '',
     abbPasswordSet: !!creds.abbPassword,
     rdTokenSet: !!creds.rdToken,
+    // 2026-11-26: TorBox as well as Real-Debrid. `debrid` is the one grabs
+    // use (TorBox wins when both are set), `debridName` what UIs print.
+    tbTokenSet: !!creds.tbToken,
+    debrid: debridKind(creds),
+    debridName: DEBRID_NAMES[debridKind(creds) ?? 'realdebrid'],
     canEdit: isOwner,
     canGrab: isOwner || membersMayAdd,
     canDelete: isOwner,
@@ -191,8 +204,9 @@ abbRoutes.put('/settings', async (c) => {
   const abbUsername = String(body['abbUsername'] ?? '').trim();
   const abbPassword = String(body['abbPassword'] ?? '');
   const rdToken = String(body['rdToken'] ?? '').trim();
+  const tbToken = String(body['tbToken'] ?? '').trim();
   const clear = Array.isArray(body['clear']) ? (body['clear'] as unknown[]).map(String) : [];
-  if ((abbPassword || rdToken) && !secretsConfigured(c.env)) {
+  if ((abbPassword || rdToken || tbToken) && !secretsConfigured(c.env)) {
     return c.json({ error: 'Server has no SETTINGS_KEY secret, so credentials can\'t be stored encrypted. Run: openssl rand -base64 32 | npx wrangler secret put SETTINGS_KEY' }, 503);
   }
   if (clear.includes('abb')) {
@@ -203,14 +217,20 @@ abbRoutes.put('/settings', async (c) => {
   if (abbPassword) await setTenantSetting(c.env, tenantId, K.pass, await sealSecret(c.env, abbPassword));
   if (abbUsername || abbPassword) await deleteTenantSetting(c.env, tenantId, K.cookie);
   if (rdToken) await setTenantSetting(c.env, tenantId, K.rd, await sealSecret(c.env, rdToken));
+  if (clear.includes('tb')) await deleteTenantSetting(c.env, tenantId, K.tb);
+  if (tbToken) await setTenantSetting(c.env, tenantId, K.tb, await sealSecret(c.env, tbToken));
   return c.json({ ok: true });
 });
 
 // Exercise both credentials. ABB: a forced login. RD: /user.
 abbRoutes.post('/settings/test', async (c) => {
   const tenantId = c.get('tenantId');
-  const out: { abb: { ok: boolean; error?: string; configured: boolean }; rd: { ok: boolean; error?: string; configured: boolean; username?: string; premiumUntil?: string } } = {
-    abb: { ok: false, configured: false }, rd: { ok: false, configured: false },
+  const out: {
+    abb: { ok: boolean; error?: string; configured: boolean };
+    rd: { ok: boolean; error?: string; configured: boolean; username?: string; premiumUntil?: string };
+    tb: { ok: boolean; error?: string; configured: boolean; premiumUntil?: string | null };
+  } = {
+    abb: { ok: false, configured: false }, rd: { ok: false, configured: false }, tb: { ok: false, configured: false },
   };
   const creds = await loadCreds(c.env, tenantId);
   if (creds.abbUsername && creds.abbPassword) {
@@ -232,6 +252,17 @@ abbRoutes.post('/settings/test', async (c) => {
       if (u.type !== 'premium') out.rd.error = `Account type is "${u.type}" — torrents need premium`;
     } catch (e) {
       out.rd.error = (e as Error).message;
+    }
+  }
+  if (creds.tbToken) {
+    out.tb.configured = true;
+    try {
+      const u = await tbUser(creds.tbToken);
+      out.tb.ok = true;
+      out.tb.premiumUntil = u.premiumUntil;
+      if (!u.plan) out.tb.error = 'Free plan: TorBox only lets paid plans use the API';
+    } catch (e) {
+      out.tb.error = (e as Error).message;
     }
   }
   return c.json(out);
@@ -565,32 +596,37 @@ abbRoutes.post('/torrents', requireCanAdd, async (c) => {
   const fileId = body['fileId'] != null ? Number(body['fileId']) : null;
   const inspect = body['inspect'] === true;
   if (!magnet.startsWith('magnet:?')) return c.json({ error: 'magnet required' }, 400);
-  let token: string;
+  let d: Debrid;
   try {
-    token = await requireRd(c.env, c.get('tenantId'));
+    d = await requireDebrid(c.env, c.get('tenantId'));
   } catch (e) {
     return c.json({ error: (e as Error).message }, 400);
   }
+  const tenantId = c.get('tenantId');
+  // Dropping a torrent the caller added: Real-Debrid's one-file torrents go;
+  // TorBox's one torrent stays while another of the caller's grabs uses it.
+  const drop = async (id: string) => {
+    if (d.inspectDeletes) await d.remove(id).catch(() => undefined);
+    await forgetTorrent(c.env, tenantId, id);
+  };
   try {
-    const added = await rdAddMagnet(token, magnet);
+    const added = await d.addMagnet(magnet);
     // Recorded before anything that can throw below: an add that then fails
-    // still leaves the torrent on RD (see the no-auto-delete rule), and its
-    // adder must be able to see it to retry or delete it.
-    await recordTorrent(c.env, c.get('tenantId'), added.id, c.get('userId'));
-    const info = await rdWaitForFiles(token, added.id);
-    if (RD_FAILED[info.status]) {
-      await rdDelete(token, added.id).catch(() => undefined);
-      await forgetTorrent(c.env, c.get('tenantId'), added.id);
-      return c.json({ error: RD_FAILED[info.status] }, 502);
+    // still leaves the torrent on the service (see the no-auto-delete rule),
+    // and its adder must be able to see it to retry or delete it.
+    await recordTorrent(c.env, tenantId, added.id, c.get('userId'));
+    const info = await d.waitForFiles(added.id);
+    if (d.failed[info.status]) {
+      await drop(added.id);
+      return c.json({ error: d.failed[info.status] }, 502);
     }
     if (inspect) {
-      await rdDelete(token, added.id).catch(() => undefined);
-      await forgetTorrent(c.env, c.get('tenantId'), added.id);
+      await drop(added.id);
       const all = (info.files ?? []).map((f) => {
         const ext = extOf(f.path);
         return { id: f.id, path: f.path, bytes: f.bytes, ext, isAudio: AUDIO_EXT.has(ext), isArchive: ARCHIVE_EXT.has(ext) };
       });
-      return c.json({ name: info.filename, files: all });
+      return c.json({ name: info.original_filename || info.filename, files: all });
     }
     const audio = audioFiles(info);
     const files = audio.map((f) => ({ id: f.id, path: f.path, bytes: f.bytes }));
@@ -598,8 +634,7 @@ abbRoutes.post('/torrents', requireCanAdd, async (c) => {
     let mode: 'single' | 'multi' | 'file' = 'single';
     if (fileId != null) {
       if (!(info.files ?? []).some((f) => f.id === fileId)) {
-        await rdDelete(token, added.id).catch(() => undefined);
-      await forgetTorrent(c.env, c.get('tenantId'), added.id);
+        await drop(added.id);
         return c.json({ error: `File id ${fileId} not in torrent` }, 400);
       }
       selected = fileId;
@@ -610,46 +645,63 @@ abbRoutes.post('/torrents', requireCanAdd, async (c) => {
       selected = audio[0]!.id;
       mode = 'multi';
     } else {
-      await rdDelete(token, added.id).catch(() => undefined);
-      await forgetTorrent(c.env, c.get('tenantId'), added.id);
+      await drop(added.id);
       return c.json({ error: 'Torrent contains no audio files' }, 400);
     }
-    await rdSelectFiles(token, added.id, String(selected));
-    const after = await rdInfo(token, added.id);
-    return c.json({ id: added.id, status: after.status, progress: after.progress, mode, selected, files });
+    const trackId = await d.select(added.id, selected);
+    if (trackId !== added.id) {
+      // TorBox: the file is tracked as "<torrent>:<file>"; the bare torrent
+      // row recorded above stays only while nothing else covers it.
+      await recordTorrent(c.env, tenantId, trackId, c.get('userId'));
+      await forgetTorrent(c.env, tenantId, added.id);
+    }
+    const after = await d.info(trackId);
+    return c.json({ id: trackId, status: after.status, progress: after.progress, mode, selected, files });
   } catch (e) {
     return c.json({ error: (e as Error).message }, 502);
   }
 });
 
-// Everything on the Real-Debrid account. The grab flow is browser-driven,
-// so a tab closed mid-grab leaves torrents here with nobody watching; the
-// UIs list these with Finish / Watch / Delete.
+// Everything on the account. The grab flow is browser-driven, so a tab
+// closed mid-grab leaves torrents here with nobody watching; the UIs list
+// these with Finish / Watch / Delete. A TorBox torrent grabbed file by file
+// is listed once per file the shim recorded ("<torrent>:<file>"), the way
+// Real-Debrid holds one torrent per file, so the panels group and finish it
+// the same way.
 abbRoutes.get('/torrents', requireCanAdd, async (c) => {
-  let token: string;
+  let d: Debrid;
   try {
-    token = await requireRd(c.env, c.get('tenantId'));
+    d = await requireDebrid(c.env, c.get('tenantId'));
   } catch (e) {
     return c.json({ error: (e as Error).message }, 400);
   }
   try {
     const tenantId = c.get('tenantId');
-    let list = await rdList(token);
-    // Prune ownership rows for torrents RD no longer has (it expires them).
+    const list = await d.list();
+    const known = (await c.env.DB.prepare('SELECT torrent_id, user_id FROM rd_torrents WHERE tenant_id = ?').bind(tenantId)
+      .all<{ torrent_id: string; user_id: string }>()).results;
+    // Prune ownership rows for torrents the service no longer has (both
+    // expire them). Rows are matched on the torrent part of the id.
     const live = new Set(list.map((t) => t.id));
-    const known = await c.env.DB.prepare('SELECT torrent_id FROM rd_torrents WHERE tenant_id = ?').bind(tenantId).all<{ torrent_id: string }>();
-    const gone = known.results.map((r) => r.torrent_id).filter((id) => !live.has(id));
+    const gone = known.map((r) => r.torrent_id).filter((id) => !live.has(torrentPart(id)));
     if (gone.length) c.executionCtx.waitUntil(Promise.all(gone.map((id) => forgetTorrent(c.env, tenantId, id))).then(() => undefined));
+    let rows: Array<{ t: typeof list[number]; id: string }> = [];
+    for (const t of list) {
+      const perFile = d.kind === 'torbox' ? known.filter((r) => r.torrent_id.startsWith(t.id + ':')).map((r) => r.torrent_id) : [];
+      if (perFile.length) for (const id of perFile) rows.push({ t, id });
+      else rows.push({ t, id: t.id });
+    }
     if (c.get('tenantRole') !== 'owner') {
-      const mine = await ownedTorrentIds(c.env, tenantId, c.get('userId'));
-      list = list.filter((t) => mine.has(t.id));
+      const mine = new Set(known.filter((r) => r.user_id === c.get('userId')).map((r) => r.torrent_id));
+      rows = rows.filter((r) => mine.has(r.id));
     }
     return c.json({
-      torrents: list.map((t) => ({
-        id: t.id, hash: (t.hash ?? '').toLowerCase(), filename: t.filename,
+      service: d.kind, serviceName: d.name,
+      torrents: rows.map(({ t, id }) => ({
+        id, hash: (t.hash ?? '').toLowerCase(), filename: t.filename,
         originalFilename: t.original_filename ?? null,
         status: t.status, progress: t.progress, bytes: t.bytes,
-        seeders: t.seeders ?? null, speed: t.speed ?? null, error: RD_FAILED[t.status] ?? null,
+        seeders: t.seeders ?? null, speed: t.speed ?? null, error: d.failed[t.status] ?? null,
       })),
     });
   } catch (e) {
@@ -658,15 +710,15 @@ abbRoutes.get('/torrents', requireCanAdd, async (c) => {
 });
 
 abbRoutes.get('/torrents/:id', requireCanAdd, async (c) => {
-  let token: string;
+  let d: Debrid;
   try {
-    token = await requireRd(c.env, c.get('tenantId'));
+    d = await requireDebrid(c.env, c.get('tenantId'));
   } catch (e) {
     return c.json({ error: (e as Error).message }, 400);
   }
   if (!(await torrentVisible(c, c.req.param('id')))) return c.json({ error: 'Not found' }, 404);
   try {
-    const info = await rdInfo(token, c.req.param('id'));
+    const info = await d.info(c.req.param('id'));
     const out: {
       id: string; status: string; progress: number; seeders?: number; speed?: number; filename: string;
       originalFilename: string | null;
@@ -677,7 +729,7 @@ abbRoutes.get('/torrents/:id', requireCanAdd, async (c) => {
     } = {
       id: info.id, status: info.status, progress: info.progress, filename: info.filename,
       originalFilename: info.original_filename ?? null,
-      error: RD_FAILED[info.status] ?? null,
+      error: d.failed[info.status] ?? null,
       hash: (info.hash ?? '').toLowerCase(),
       // Lets a UI that didn't start this grab (tab closed, other device)
       // recompute the pCloud destination for the file(s) it selected, and
@@ -692,8 +744,7 @@ abbRoutes.get('/torrents/:id', requireCanAdd, async (c) => {
     if (info.speed != null) out.speed = info.speed;
     if (info.status === 'downloaded') {
       out.downloads = [];
-      for (const link of info.links ?? []) {
-        const u = await rdUnrestrict(token, link);
+      for (const u of await d.downloads(info)) {
         const ext = extOf(u.filename);
         out.downloads.push({
           filename: u.filename, filesize: u.filesize, ext,
@@ -707,17 +758,26 @@ abbRoutes.get('/torrents/:id', requireCanAdd, async (c) => {
   }
 });
 
+// A TorBox "<torrent>:<file>" is one file of a shared torrent: the torrent
+// itself is deleted only when no other recorded file of it is left.
 abbRoutes.delete('/torrents/:id', requireCanAdd, async (c) => {
-  let token: string;
+  let d: Debrid;
   try {
-    token = await requireRd(c.env, c.get('tenantId'));
+    d = await requireDebrid(c.env, c.get('tenantId'));
   } catch (e) {
     return c.json({ error: (e as Error).message }, 400);
   }
-  if (!(await torrentVisible(c, c.req.param('id')))) return c.json({ error: 'Not found' }, 404);
+  const id = c.req.param('id');
+  const tenantId = c.get('tenantId');
+  if (!(await torrentVisible(c, id))) return c.json({ error: 'Not found' }, 404);
   try {
-    await rdDelete(token, c.req.param('id'));
-    await forgetTorrent(c.env, c.get('tenantId'), c.req.param('id'));
+    await forgetTorrent(c.env, tenantId, id);
+    const part = torrentPart(id);
+    const others = part !== id
+      ? (await c.env.DB.prepare('SELECT COUNT(*) AS n FROM rd_torrents WHERE tenant_id = ? AND (torrent_id = ? OR substr(torrent_id, 1, ?) = ?)')
+        .bind(tenantId, part, part.length + 1, part + ':').first<{ n: number }>())?.n ?? 0
+      : 0;
+    if (!others) await d.remove(id);
     return c.body(null, 204);
   } catch (e) {
     return c.json({ error: (e as Error).message }, 502);
