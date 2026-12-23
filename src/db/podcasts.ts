@@ -109,16 +109,16 @@ export function libraryFinishRemaining(settingsJson: string | null | undefined):
   } catch { return DEFAULT_FINISH_REMAINING; }
 }
 
-// How close to its end an episode of this show counts as played: the show's
-// own setting, else its library's. One indexed read, run on every episode
+// How close to its end an episode of this show, or this book, counts as
+// played: the show's own setting, else its library's. One indexed read, run on every
 // session sync (every 30 s per listener).
-export async function episodeFinishRemaining(env: Env, itemId: string): Promise<number> {
+export async function itemFinishRemaining(env: Env, itemId: string): Promise<number> {
   const row = await env.DB.prepare(
     `SELECT p.finish_remaining_seconds AS own, l.settings AS settings
-       FROM podcasts p
-       JOIN library_items li ON li.id = p.library_item_id
+       FROM library_items li
        JOIN libraries l ON l.id = li.library_id
-      WHERE p.library_item_id = ?`,
+       LEFT JOIN podcasts p ON p.library_item_id = li.id
+      WHERE li.id = ?`,
   ).bind(itemId).first<{ own: number | null; settings: string | null }>();
   if (row?.own != null) return row.own;
   return libraryFinishRemaining(row?.settings);

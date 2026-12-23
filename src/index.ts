@@ -35,8 +35,8 @@ import { passwordResetRoutes } from './routes/password-reset';
 import { findLoginAccount } from './auth/login';
 import { accountRoutes } from './routes/account';
 import { renderResetHtml } from './lib/reset-html';
-import { listProgressForMe, getProgress, upsertProgress, progressToAbs, type EpisodeRules } from './db/progress';
-import { episodeFinishRemaining } from './db/podcasts';
+import { listProgressForMe, getProgress, upsertProgress, progressToAbs, type PlayedRules } from './db/progress';
+import { itemFinishRemaining } from './db/podcasts';
 import { listSessionsByUser } from './db/sessions';
 import { userListeningStats, userYearStats } from './db/stats';
 import { streamAudio } from './storage/resolve';
@@ -317,34 +317,14 @@ const patchProgress = async (c: Context<{ Bindings: Env; Variables: AuthVars }>)
   if (typeof body['hideFromContinueListening'] === 'boolean') patch.hideFromContinueListening = body['hideFromContinueListening'];
   const itemId = c.req.param('itemId')!;
   const episodeId = c.req.param('episodeId') ?? null;
-  const row = await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, ...episodeRules(c.env, itemId, episodeId) });
+  const row = await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, played: playedRules(c.env, itemId, { heardAt: body['lastUpdate'] }) });
   return c.json(await progressToAbs(c.env, row));
 };
-app.patch('/api/me/progress/:itemId', requireAuth, patchProgress);
-app.patch('/api/me/progress/:itemId/:episodeId', requireAuth, patchProgress);
-
-// An episode's played mark follows the rules in src/db/progress.ts ("Played,
-// and played again"): a position inside the show's "played" window marks it
-// played whatever the client said, as ABS applies its
-// markAsFinishedTimeRemaining to every update, and a replay un-marks it.
-// `playStartedAt` is a session sync's own session start.
-function episodeRules(env: Env, itemId: string, episodeId: string | null, playStartedAt?: number): { episode?: EpisodeRules } {
-  if (!episodeId) return {};
-  return { episode: { finishRemaining: () => episodeFinishRemaining(env, itemId), playStartedAt: playStartedAt ?? null } };
-}
-
-const readProgress = async (c: Context<{ Bindings: Env; Variables: AuthVars }>) => {
-  const userRow = c.get('user');
-  const row = await getProgress(c.env, userRow.id, c.req.param('itemId')!, c.req.param('episodeId') ?? null);
-  if (!row) return c.json({ error: 'Not found' }, 404);
-  return c.json(await progressToAbs(c.env, row));
-};
-app.get('/api/me/progress/:itemId', requireAuth, readProgress);
-app.get('/api/me/progress/:itemId/:episodeId', requireAuth, readProgress);
-
 // Batch progress update. ShelfPlayer fires this in addition to per-session
 // sync — it bulk-uploads pending progress entries that may have been written
 // while offline. Body is an array of progress objects; we upsert each.
+// Registered before `/:itemId/:episodeId`, which also matches this path and
+// answered it with a 500 from 2026-10-06 to 2026-12-24.
 app.patch('/api/me/progress/batch/update', requireAuth, async (c) => {
   const userRow = c.get('user');
   const body = await c.req.json().catch(() => []) as Array<Record<string, unknown>>;
@@ -360,10 +340,35 @@ app.patch('/api/me/progress/batch/update', requireAuth, async (c) => {
     if (typeof entry['isFinished'] === 'boolean') patch.isFinished = entry['isFinished'];
     if (typeof entry['hideFromContinueListening'] === 'boolean') patch.hideFromContinueListening = entry['hideFromContinueListening'];
     const episodeId = typeof entry['episodeId'] === 'string' && entry['episodeId'] ? entry['episodeId'] : null;
-    await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, ...episodeRules(c.env, itemId, episodeId) });
+    await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, played: playedRules(c.env, itemId, { heardAt: entry['lastUpdate'] }) });
   }
   return c.body(null, 200);
 });
+
+app.patch('/api/me/progress/:itemId', requireAuth, patchProgress);
+app.patch('/api/me/progress/:itemId/:episodeId', requireAuth, patchProgress);
+
+// The played mark of an episode or a book follows the rules in
+// src/db/progress.ts ("Played, and played again"): a position inside its "played" window marks it
+// played whatever the client said, as ABS applies its
+// markAsFinishedTimeRemaining to every update, and a replay un-marks it.
+// `playStartedAt` is a session sync's own session start.
+function playedRules(env: Env, itemId: string, when: { playStartedAt?: number; heardAt?: unknown }): PlayedRules {
+  return {
+    finishRemaining: () => itemFinishRemaining(env, itemId),
+    playStartedAt: when.playStartedAt ?? null,
+    heardAt: typeof when.heardAt === 'number' ? when.heardAt : null,
+  };
+}
+
+const readProgress = async (c: Context<{ Bindings: Env; Variables: AuthVars }>) => {
+  const userRow = c.get('user');
+  const row = await getProgress(c.env, userRow.id, c.req.param('itemId')!, c.req.param('episodeId') ?? null);
+  if (!row) return c.json({ error: 'Not found' }, 404);
+  return c.json(await progressToAbs(c.env, row));
+};
+app.get('/api/me/progress/:itemId', requireAuth, readProgress);
+app.get('/api/me/progress/:itemId/:episodeId', requireAuth, readProgress);
 
 // In-flight session sync. ABS clients POST currentTime + timeListened every
 // few seconds while playing. We mirror it into the session row + bump the
@@ -407,11 +412,10 @@ app.post('/api/session/:id/sync', requireAuth, async (c) => {
     ? clientDuration || session.duration_seconds
     : session.duration_seconds > 0 ? session.duration_seconds : clientDuration;
   if (session.library_item_id && duration > 0) {
-    // An episode is marked played inside the show's "played" window and
+    // It is marked played inside its "played" window and
     // un-marked by a replay (src/db/progress.ts, "Played, and played
     // again"); this session's start tells a replay from a listen that was
-    // marked played while it was still going. Books have their own
-    // long-settled behaviour that this isn't the place to change.
+    // marked played while it was still going. Books too since 2026-12-24.
     await upsertProgress(c.env, {
       userId: userRow.id,
       itemId: session.library_item_id,
@@ -421,7 +425,7 @@ app.post('/api/session/:id/sync', requireAuth, async (c) => {
         duration,
         progress: Math.min(currentTime / duration, 1),
       },
-      ...episodeRules(c.env, session.library_item_id, session.episode_id, session.date_started),
+      played: playedRules(c.env, session.library_item_id, { playStartedAt: session.date_started }),
     });
   }
   return c.body(null, 200);

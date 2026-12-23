@@ -387,7 +387,8 @@ itemRoutes.post('/:id/play', async (c) => {
   // `currentTime` on the first PLAY event, so populating these from D1 is what
   // makes "remember position" actually work.
   const progress = await getProgress(c.env, userRow.id, bundle.item.id, null);
-  const resumeAt = progress?.current_time_seconds ?? 0;
+  // A finished book starts over, as in ABS: its place is the end.
+  const resumeAt = progress && progress.is_finished !== 1 ? progress.current_time_seconds : 0;
 
   const now = Date.now();
   const date = new Date(now);

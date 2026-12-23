@@ -42,14 +42,19 @@ export type ProgressUpdate = {
   ebookLocation?: string | null;
 };
 
-// ── Played, and played again (podcast episodes) ──────────────────────────
+// ── Played, and played again ─────────────────────────────────────────────
+//
+// Written for podcast episodes; books follow them too since 2026-12-24
+// (nothing marked a book finished at its end, and nothing un-marked one that
+// was being heard again). "Episode" below means either; a book's window is
+// its library's.
 //
 // Two rules decide an episode's played mark when a write doesn't set it
 // itself (an explicit isFinished, "Mark played" / "Mark unplayed", always
 // wins, as in ABS; except that false inside the window below still counts
 // as played, because Pholia's sessionless sync used to send false every 30 s):
 //
-// 1. A position inside the show's "played" window (episodeFinishRemaining:
+// 1. A position inside the show's "played" window (itemFinishRemaining:
 //    the show's, else the library's markAsFinishedTimeRemaining) marks it
 //    played, as ABS does.
 // 2. A played episode is un-marked by a position outside that window when
@@ -70,18 +75,22 @@ export type ProgressUpdate = {
 // The two can't fight near the end: one write is either inside the window
 // (rule 1) or outside it (rule 2), and a write inside it after a replay just
 // marks it played again. A rewind of under REPLAY_MARGIN from the end keeps
-// the mark.
+// the mark. Nor is a place that was heard before the mark, and only sent
+// after it by a phone that had been offline (heardAt < finished_at), a replay.
 export const REPLAY_MARGIN = 60;
 
-export type EpisodeRules = {
-  // Seconds left at which an episode counts as played; asked lazily, only
+export type PlayedRules = {
+  // Seconds left at which it counts as played; asked lazily, only
   // a write that carries a position needs it.
   finishRemaining: () => Promise<number>;
   // A session sync: when that playback session began (rule 2b).
   playStartedAt?: number | null;
+  // When the client says this place was heard (`lastUpdate`), if it does.
+  heardAt?: number | null;
 };
 
-function isReplay(row: MediaProgressRow, t: number, playStartedAt: number | null | undefined): boolean {
+function isReplay(row: MediaProgressRow, t: number, { playStartedAt, heardAt }: PlayedRules): boolean {
+  if (heardAt != null && row.finished_at != null && heardAt < row.finished_at) return false;
   const at = row.finished_position ?? row.current_time_seconds;
   if (t < at - REPLAY_MARGIN) return true;
   return playStartedAt != null && row.finished_at != null && playStartedAt > row.finished_at;
@@ -92,8 +101,8 @@ export async function upsertProgress(env: Env, args: {
   itemId: string;
   episodeId?: string | null;
   patch: ProgressUpdate;
-  // Podcast episodes only: the played rules above. Books are left alone.
-  episode?: EpisodeRules;
+  // The played rules above. Without them only an explicit isFinished counts.
+  played?: PlayedRules;
 }): Promise<MediaProgressRow> {
   const now = Date.now();
   const existing = await getProgress(env, args.userId, args.itemId, args.episodeId ?? null);
@@ -101,20 +110,20 @@ export async function upsertProgress(env: Env, args: {
 
   let byWindow = false;
   const t = patch.currentTime;
-  if (args.episode && args.episodeId && t != null && patch.isFinished !== true) {
+  if (args.played && t != null && patch.isFinished !== true) {
     const dur = patch.duration && patch.duration > 0 ? patch.duration : existing?.duration_seconds ?? 0;
     if (dur > 0) {
-      if (t >= dur - await args.episode.finishRemaining()) { patch.isFinished = true; byWindow = true; }
-      else if (patch.isFinished == null && existing?.is_finished === 1 && isReplay(existing, t, args.episode.playStartedAt)) {
+      if (t >= dur - await args.played.finishRemaining()) { patch.isFinished = true; byWindow = true; }
+      else if (patch.isFinished == null && existing?.is_finished === 1 && isReplay(existing, t, args.played)) {
         patch.isFinished = false;
       }
     }
   }
-  // As ABS does, un-marking an episode without saying where starts it over:
+  // As ABS does, un-marking an item without saying where starts it over:
   // the bundled web UI's "Mark as not finished" sends isFinished:false
   // alone, and the row kept the end as its position, so the next play
   // resumed there and was marked played again at once.
-  if (args.episodeId && patch.isFinished === false && existing?.is_finished === 1 && patch.currentTime == null) {
+  if (patch.isFinished === false && existing?.is_finished === 1 && patch.currentTime == null) {
     patch.currentTime = 0;
     patch.progress = 0;
   }
