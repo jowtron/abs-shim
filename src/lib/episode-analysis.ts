@@ -35,6 +35,7 @@ import type { Env } from '../types';
 import type { EpisodeRow } from '../db/podcasts';
 import { issueAccessToken } from '../auth/tokens';
 import { getActiveMembership } from '../db/tenants';
+import { showIcon } from './show-icon';
 import { cancelJob, getJob, getJobLog, runAsync, TERMINAL, wharfConfigured, WharfError, type WharfJob } from './wharf';
 import {
   analysisField, currentAnalysis, hasDynamicAds, servedChapters,
@@ -208,9 +209,9 @@ async function buildArgs(env: Env, e: EpisodeRow, origin: string, listen = false
   }
   const chapters = publisherChapters(e);
   const transcripts = transcriptLinks(e);
-  const show = await env.DB.prepare('SELECT title FROM podcasts WHERE library_item_id = ?')
-    .bind(e.library_item_id).first<{ title: string | null }>();
-  return {
+  const show = await env.DB.prepare('SELECT title, cover_url FROM podcasts WHERE library_item_id = ?')
+    .bind(e.library_item_id).first<{ title: string | null; cover_url: string | null }>();
+  const args = {
     episodeId: e.id,
     libraryItemId: e.library_item_id,
     sizeBytes: e.size_bytes || 0,
@@ -233,6 +234,8 @@ async function buildArgs(env: Env, e: EpisodeRow, origin: string, listen = false
     wantLlm: !chapters.length || !transcripts.length,
     resultUrl: `${origin}/api/podcasts/${e.library_item_id}/episode/${e.id}/analysis${q}`,
   };
+  // Beside the args, not in them: the node has no use for the cover.
+  return { args, coverUrl: show?.cover_url ?? null };
 }
 
 function isQuiet(err: unknown): boolean {
@@ -307,10 +310,10 @@ async function submit(env: Env, e: EpisodeRow, queuedSize: number | null, origin
   if (!claim.meta.changes) return `analysis: ${e.id} not started (a job is in flight)`;
   let jobId: string | null = null;
   try {
-    const args = await buildArgs(env, e, origin, listen);
+    const { args, coverUrl } = await buildArgs(env, e, origin, listen);
     // wharf's dashboard line for the job: which episode it is.
     const label = [args.show, e.title ?? e.id].filter((x): x is string => !!x && !!x.trim()).join(' \u00b7 ');
-    jobId = await runAsync(env, ANALYSIS_PROJECT, ANALYSIS_HANDLER, args, { label });
+    jobId = await runAsync(env, ANALYSIS_PROJECT, ANALYSIS_HANDLER, args, { label, icon: await showIcon(coverUrl) });
     await env.DB.prepare('UPDATE episode_analysis SET job_id = ?, error = NULL, updated_at = ? WHERE episode_id = ? AND size_bytes = ?')
       .bind(jobId, Date.now(), e.id, size).run();
     return `analysis: submitted "${e.title ?? e.id}" as ${jobId}`;

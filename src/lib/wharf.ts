@@ -78,10 +78,13 @@ export function cleanLabel(s: string): string {
 // `label` (optional): see cleanLabel. Older nodes ignore the field. Should a
 // node refuse it anyway, the job is submitted again without one: a label is
 // display only and must never stop the work (or burn an analysis attempt).
-export async function runAsync(env: Env, project: string, handler: string, args: unknown, opts: { label?: string } = {}): Promise<string> {
+//
+// `icon` (optional): a small picture as a data: URL, see show-icon.ts. The
+// router keeps it for its Jobs page and ignores one it can't use.
+export async function runAsync(env: Env, project: string, handler: string, args: unknown, opts: { label?: string; icon?: string | undefined } = {}): Promise<string> {
   const label = opts.label ? cleanLabel(opts.label) : '';
   const submit = async (withLabel: boolean) => json<{ job_id: string }>(await call(env, '/run-async', {
-    method: 'POST', body: JSON.stringify({ project_id: project, handler, args, ...(withLabel ? { label } : {}) }),
+    method: 'POST', body: JSON.stringify({ project_id: project, handler, args, ...(withLabel ? { label } : {}), ...(opts.icon ? { icon: opts.icon } : {}) }),
   }));
   try {
     return (await submit(!!label)).job_id;
