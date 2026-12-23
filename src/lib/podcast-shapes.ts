@@ -428,6 +428,8 @@ export function analysisField(e: EpisodeRow, a: AnalysisSummary | null, chapters
   const mapped = a.offsets.length > 0;
   return {
     size: a.size,
+    // Of the analysed file, as the node measured it: the feed's can be off.
+    duration: a.duration,
     aligned: mapped || (chaptersSource !== 'publisher' && a.transcript !== 'publisher'),
     ads: a.ads,
     chaptersSource,
