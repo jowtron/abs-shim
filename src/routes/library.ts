@@ -655,8 +655,11 @@ libraryRoutes.get('/:id/recent-episodes', async (c) => {
   const limit = Math.min(Math.max(Number(c.req.query('limit') ?? '25') || 25, 1), 200);
   const page = Math.max(Number(c.req.query('page') ?? '0') || 0, 0);
   const userId = c.get('userId');
+  // `?played=1` (shim extra, Pholia's Latest set to "All") keeps the played
+  // ones in; ABS's own answer, and the default, is the unplayed.
+  const all = c.req.query('played') === '1';
   const eps = await libraryEpisodes(c.env, scope, tenantId, userId, {
-    where: 'COALESCE(mp.is_finished, 0) = 0', order: 'e.published_at DESC', limit, offset: page * limit,
+    where: all ? '1 = 1' : 'COALESCE(mp.is_finished, 0) = 0', order: 'e.published_at DESC', limit, offset: page * limit,
     followed: await followedShowIds(c.env, userId, tenantId),
   });
   const progress = await episodeProgress(c.env, userId);
