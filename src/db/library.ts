@@ -231,6 +231,8 @@ export async function listAllBookMetadata(env: Env, libraryId: string, tenantId:
   return r.results;
 }
 
+export type StreamingTarget = { audio: AudioFileRow; folder: LibraryFolderRow; episode?: EpisodeRow; hold?: HoldRow };
+
 // Slim resolver for the /file/:fileId streaming route. Loads only the
 // audio_files row and the library_folders row we need to stream — skips the
 // book_metadata + chapters + libraryitem-shape work that buildItemBundle does
@@ -242,7 +244,7 @@ export async function getStreamingTarget(
   itemId: string,
   fileId: string,
   tenantId: string,
-): Promise<{ audio: AudioFileRow; folder: LibraryFolderRow; episode?: EpisodeRow; hold?: HoldRow } | null> {
+): Promise<StreamingTarget | null> {
   // Tenant filter is a single extra predicate on the existing index — NOT a
   // JOIN — to keep this Range hot path cheap (see migration 0004 rationale).
   const item = await env.DB.prepare(

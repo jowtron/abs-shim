@@ -26,6 +26,7 @@ import { podcastRoutes, podcastSearchRoutes } from './routes/podcasts';
 import { playlistRoutes } from './routes/playlists';
 import { pushRoutes } from './routes/push';
 import { analysisRoutes } from './routes/analysis';
+import { capabilitiesRoutes } from './routes/capabilities';
 import { cleanPushLog } from './lib/push';
 import { runPodcastTick } from './lib/podcasts';
 import { runCatalogTick } from './lib/abb-catalog';
@@ -39,8 +40,9 @@ import { listProgressForMe, getProgress, upsertProgress, progressToAbs, type Pla
 import { itemFinishRemaining } from './db/podcasts';
 import { listSessionsByUser } from './db/sessions';
 import { userListeningStats, userYearStats } from './db/stats';
-import { streamAudio } from './storage/resolve';
-import { getFolderById, getFolderByIdUnscoped } from './db/library';
+import { headFromRow, streamAudio } from './storage/resolve';
+import { streamEpisode } from './lib/episode-stream';
+import { getFolderById, getFolderByIdUnscoped, getStreamingTarget } from './db/library';
 import { ADMIN_HTML } from './lib/admin-html';
 import { LANDING_HTML } from './lib/landing-html';
 import { OPS_HTML } from './lib/ops-html';
@@ -131,20 +133,29 @@ app.get('/metadata/items/:id/cover.jpg', async (c) => {
 
 // ABS web UI's player streams via `/public/session/:id/track/:trackIndex` —
 // no auth required (anyone with the session id gets the file). Look up the
-// session, find its item's audio file, and 302 via the storage adapter.
+// session, find its item's audio file, and 302 via the storage adapter. An
+// episode session has one track, 1, streamed as the signed-in file route does.
 app.get('/public/session/:id/track/:trackIndex', async (c) => {
   // Public, authorized by knowledge of the unguessable session UUID. We still
   // carry the session's tenant through to the audio + folder lookups so a
   // session can never stream another tenant's content (integrity check — both
   // rows are tenant-stamped post-0004).
   const session = await c.env.DB.prepare(
-    `SELECT s.library_item_id, li.folder_id, li.tenant_id
+    `SELECT s.library_item_id, s.episode_id, li.folder_id, li.tenant_id
        FROM listening_sessions s
        JOIN library_items li ON li.id = s.library_item_id
       WHERE s.id = ?`,
-  ).bind(c.req.param('id')).first<{ library_item_id: string; folder_id: string; tenant_id: string }>();
+  ).bind(c.req.param('id')).first<{ library_item_id: string; episode_id: string | null; folder_id: string; tenant_id: string }>();
   if (!session?.library_item_id) return c.json({ error: 'Session not found' }, 404);
   const idx = Number(c.req.param('trackIndex'));
+  if (session.episode_id) {
+    const target = idx === 1
+      ? await getStreamingTarget(c.env, session.library_item_id, session.episode_id, session.tenant_id)
+      : null;
+    if (!target?.episode) return c.json({ error: 'Track not found' }, 404);
+    return headFromRow(target.audio, c.req.raw)
+      ?? streamEpisode(c.env, c.executionCtx, { ...target, episode: target.episode }, c.req.raw);
+  }
   const audio = await c.env.DB.prepare(
     `SELECT * FROM audio_files WHERE library_item_id = ? AND index_no = ? AND tenant_id = ?`,
   ).bind(session.library_item_id, idx, session.tenant_id).first<import('./db/library').AudioFileRow>();
@@ -522,6 +533,7 @@ app.route('/api/podcasts', podcastRoutes);
 app.route('/api/playlists', playlistRoutes);
 app.route('/api/push', pushRoutes);
 app.route('/api/analysis', analysisRoutes);
+app.route('/api/capabilities', capabilitiesRoutes);
 app.route('/api/search', podcastSearchRoutes);
 app.route('/api/authors', authorRoutes);
 app.route('/api/auth/passkey', passkeyRoutes);
