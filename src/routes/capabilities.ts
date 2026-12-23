@@ -25,6 +25,9 @@ capabilitiesRoutes.get('/', requireAuth, async (c) => {
       // The run route answers 503 without the wharf-router binding.
       listenWithoutAds: canAdd && wharfConfigured(c.env),
       editShowSettings: canAdd,
+      smartPlaylists: true,
+      // recent-episodes?played=1, and numEpisodesIncomplete on a list of shows.
+      playedEpisodes: true,
     },
     notifications: { apns: false },
   });

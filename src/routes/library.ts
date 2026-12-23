@@ -8,7 +8,7 @@ import {
   type LibraryFolderRow, type LibraryItemRow,
 } from '../db/library';
 import { getEpisodeCounts, getPodcasts, type EpisodeRow, type PodcastRow } from '../db/podcasts';
-import { FOLLOWED_AND_VISIBLE, followInfo, followedShowIds } from '../db/podcast-follows';
+import { FOLLOWED_AND_VISIBLE, NOT_HIDDEN, followInfo, followedShowIds } from '../db/podcast-follows';
 import { buildEpisodeExpanded, buildPodcastItemMinified, buildPodcastOld } from '../lib/podcast-shapes';
 import { buildOpml } from '../lib/rss';
 import { downloadJson } from './podcasts';
@@ -503,6 +503,23 @@ async function followedItems(env: Env, scope: PodcastScope, tenantId: string, us
 const byTitle = (a: { media: { metadata: { titleIgnorePrefix: string | null } } }, b: typeof a) =>
   (a.media.metadata.titleIgnorePrefix ?? '').localeCompare(b.media.metadata.titleIgnorePrefix ?? '', undefined, { sensitivity: 'base' });
 
+// Episodes on each show that the caller played and didn't hide. Reads only
+// the caller's own progress rows, not every episode of every show.
+async function playedCounts(env: Env, itemIds: string[], tenantId: string, userId: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (let i = 0; i < itemIds.length; i += 90) {
+    const part = itemIds.slice(i, i + 90);
+    const r = await env.DB.prepare(
+      `SELECT mp.library_item_id AS id, COUNT(*) AS n FROM media_progress mp
+         JOIN podcast_episodes e ON e.id = mp.episode_id AND e.in_library = 1 AND e.tenant_id = ?
+        WHERE mp.user_id = ? AND mp.library_item_id IN (${part.map(() => '?').join(',')}) AND mp.is_finished = 1${NOT_HIDDEN}
+        GROUP BY mp.library_item_id`,
+    ).bind(tenantId, userId, ...part, userId).all<{ id: string; n: number }>();
+    for (const row of r.results) out.set(row.id, row.n);
+  }
+  return out;
+}
+
 async function podcastItems(c: Context<{ Bindings: Env; Variables: AuthVars }>, scope: PodcastScope) {
   const tenantId = c.get('tenantId');
   const items = await followedItems(c.env, scope, tenantId, c.get('userId'));
@@ -518,8 +535,16 @@ async function podcastItems(c: Context<{ Bindings: Env; Variables: AuthVars }>, 
   const limit = Number(c.req.query('limit') ?? '0');
   const page = Number(c.req.query('page') ?? '0');
   const offset = limit > 0 ? page * limit : 0;
+  const shown = limit > 0 ? all.slice(offset, offset + limit) : all;
+  // ABS's own extra, only when asked for: how many of a show's episodes the
+  // caller hasn't played. (ABS leaves it out at 0; a 0 says more.)
+  let results: unknown[] = shown;
+  if ((c.req.query('include') ?? '').split(',').includes('numEpisodesIncomplete')) {
+    const played = await playedCounts(c.env, shown.map((i) => i.id), tenantId, c.get('userId'));
+    results = shown.map((i) => ({ ...i, numEpisodesIncomplete: Math.max(0, i.media.numEpisodes - (played.get(i.id) ?? 0)) }));
+  }
   return c.json({
-    results: limit > 0 ? all.slice(offset, offset + limit) : all,
+    results,
     total: all.length, limit, page, sortBy: sort, sortDesc: desc, mediaType: 'podcast',
     minified: false, collapseseries: false, include: '', offset,
   });
