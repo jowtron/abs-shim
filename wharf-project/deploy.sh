@@ -49,10 +49,18 @@ ssh "$HOST" "set -e
   rm -rf $STAGE"
 
 # Only the cover runner needs a venv (Pillow); the crawler is stdlib.
+# Test the import, not the interpreter: venv/bin/python3 is a link to the system
+# one, so after a Fedora Python bump it still runs but finds no packages
+# (3.14 -> 3.15 crash-looped the runner on stereo-nz for a month, Nov 2026).
 if [[ "$PROJ" == abbcovers ]]; then
   ssh "$HOST" "set -e
-    $SUDO test -x $DIR/venv/bin/python3 || $SUDO python3 -m venv $DIR/venv
-    $SUDO $DIR/venv/bin/pip install -q --upgrade pip Pillow"
+    if $SUDO test -e $DIR/venv && ! $SUDO $DIR/venv/bin/python3 -c 'import PIL.Image' 2>/dev/null; then
+      echo 'venv cannot import Pillow, rebuilding it'
+      $SUDO rm -rf $DIR/venv
+    fi
+    $SUDO test -e $DIR/venv || $SUDO python3 -m venv $DIR/venv
+    $SUDO $DIR/venv/bin/python3 -m pip install -q --upgrade pip Pillow
+    $SUDO $DIR/venv/bin/python3 -c 'import PIL.Image'"
 fi
 
 ssh "$HOST" "$SUDO chown -R wharf:wharf $DIR; $SUDO /srv/wharf/bin/wharf reload-projects"
