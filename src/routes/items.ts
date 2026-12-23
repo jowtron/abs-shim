@@ -12,15 +12,13 @@ import { resolveItemIdFromUuid } from '../lib/ids';
 import { findCatalogCover } from '../lib/cover-from-catalog';
 import { insertListeningSession } from '../db/sessions';
 import { getProgress, progressForShows, progressToAbs } from '../db/progress';
-import { audioHostUpdate } from '../lib/audio-host';
-import { audioContentType, resolveProbeUrl, resolveStreamUrl, streamAudio, streamRemoteAudio } from '../storage/resolve';
+import { headFromRow, resolveProbeUrl, resolveStreamUrl, streamAudio } from '../storage/resolve';
 import { getEpisode, getPodcast, listShowEpisodes } from '../db/podcasts';
 import { followInfo, unhideEpisodes } from '../db/podcast-follows';
 import { ensureEpisodeChapters } from '../lib/podcasts';
 import { buildEpisodeExpanded, buildPodcastItemExpanded, normalizeSkip, podcastMetadata } from '../lib/podcast-shapes';
-import { adoptAnalysisForSize } from '../lib/episode-analysis';
-import { holdEligible, holdingStream, serveHeld, verifyHoldParam } from '../lib/episode-holds';
-import { episodeAudioRow, getBookMetadata, getFolderById, getItem, getStreamingTarget, type AudioFileRow } from '../db/library';
+import { streamEpisode } from '../lib/episode-stream';
+import { getBookMetadata, getFolderById, getItem, getStreamingTarget, type AudioFileRow } from '../db/library';
 import { tryServeMoovRange, warmMoovCache } from '../storage/moov-cache';
 import { tryServeByteRange, warmByteChunk, estimateByteOffsetForTime, CHUNK_SIZE } from '../storage/byte-cache';
 
@@ -220,20 +218,8 @@ itemRoutes.get('/:id/file/:fileId', async (c) => {
   const target = await getStreamingTarget(c.env, c.req.param('id'), c.req.param('fileId'), c.get('tenantId'));
   if (!target) return c.json({ error: 'Item or audio file not found' }, 404);
 
-  // Only short-circuit HEAD when D1 actually knows the size — size_bytes can
-  // be 0 for rows added without a size hint, and answering Content-Length: 0
-  // tells iOS the file is empty (playback never starts, and nothing ever
-  // corrects it). Falsy size falls through to the real streaming path.
-  if (c.req.method === 'HEAD' && target.audio.size_bytes) {
-    return new Response(null, {
-      status: 200,
-      headers: {
-        'Content-Type': audioContentType(target.audio),
-        'Content-Length': String(target.audio.size_bytes),
-        'Accept-Ranges': 'bytes',
-      },
-    });
-  }
+  const head = headFromRow(target.audio, c.req.raw);
+  if (head) return head;
 
   // ?download=1 (the /admin Download button): same bytes, plus a
   // Content-Disposition so the browser saves the file under its own name
@@ -244,49 +230,9 @@ itemRoutes.get('/:id/file/:fileId', async (c) => {
 
   const rangeHeader = c.req.header('Range') ?? null;
 
-  // Podcast episodes skip the moov and byte caches: those exist for pCloud's
-  // slow first byte on books people come back to for weeks, and an R2 copy
-  // of every episode anyone plays would only grow. Not archived → the
-  // publisher's CDN, proxied; archived → the library's storage, like a book.
+  // Podcast episodes have their own path (no moov or byte caches).
   if (target.episode) {
-    if (!target.audio.rel_path) {
-      const episodeId = target.episode.id;
-      // A held copy (src/lib/episode-holds.ts): the exact bytes an analysis
-      // was made of, served to every client until it expires.
-      let audio = target.audio;
-      if (target.hold) {
-        const held = await serveHeld(c.env, c.executionCtx, target.hold, audioContentType(audio), c.req.raw);
-        if (held) return finish(held);
-        // Its object is gone (the row went with it): the publisher again.
-        audio = episodeAudioRow(target.episode);
-      }
-      // The analysis job of a listen run, downloading the file it analyses:
-      // the same bytes go into R2, and become the hold once all are there.
-      const hold = c.req.query('hold');
-      if (hold && c.req.method === 'GET' && !rangeHeader && holdEligible(target.episode)
-        && await verifyHoldParam(c.env, episodeId, hold)) {
-        return finish(await holdingStream(c.env, c.executionCtx, target.episode, audio, audioContentType(audio)));
-      }
-      return finish(await streamRemoteAudio(audio, c.req.raw, (size) => {
-        // A size that CHANGES means the publisher now serves a different
-        // file (ad-inserting hosts restitch it as campaigns change), so
-        // its length and embedded chapters are looked up again, and an
-        // analysis of that stitch, if one was made before, applies again
-        // (none: it's served unanalysed until the pump re-runs it).
-        c.executionCtx.waitUntil(c.env.DB.prepare(
-          `UPDATE podcast_episodes SET chapters_checked_at = CASE WHEN size_bytes > 0 THEN NULL ELSE chapters_checked_at END,
-             size_bytes = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM episode_holds WHERE episode_id = ?)`,
-        ).bind(size, episodeId, episodeId).run()
-          .then(() => adoptAnalysisForSize(c.env, episodeId, size))
-          .then(() => undefined, () => undefined));
-      }, (finalUrl) => {
-        // Which host served it (src/lib/audio-host.ts): written only when
-        // it changed, so most Range requests write nothing.
-        const st = audioHostUpdate(c.env, target.episode!, finalUrl);
-        if (st) c.executionCtx.waitUntil(st.run().then(() => undefined, () => undefined));
-      }));
-    }
-    return finish(await streamAudio(c.env, target.folder, target.audio, c.req.raw));
+    return finish(await streamEpisode(c.env, c.executionCtx, { ...target, episode: target.episode }, c.req.raw, c.req.query('hold')));
   }
 
   // Fast path 1: Range overlaps the cached moov atom region — serve from R2

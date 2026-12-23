@@ -233,6 +233,22 @@ export async function streamRemoteAudio(
   return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: h });
 }
 
+// HEAD answered from D1, or null when it can't be: not a HEAD, or the size
+// isn't known. size_bytes can be 0 for rows added without a size hint, and
+// answering Content-Length: 0 tells iOS the file is empty (playback never
+// starts, and nothing ever corrects it), so those go to the streaming path.
+export function headFromRow(audio: AudioFileRow, req: Request): Response | null {
+  if (req.method !== 'HEAD' || !audio.size_bytes) return null;
+  return new Response(null, {
+    status: 200,
+    headers: {
+      'Content-Type': audioContentType(audio),
+      'Content-Length': String(audio.size_bytes),
+      'Accept-Ranges': 'bytes',
+    },
+  });
+}
+
 export function audioContentType(audio: AudioFileRow): string {
   if (audio.mime_type && audio.mime_type !== 'application/octet-stream') {
     return audio.mime_type;
