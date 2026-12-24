@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import type { Env } from '../types';
 import { requireAuth, type AuthVars } from '../auth/middleware';
 import { loadItemBundles, type LibraryFolderRow, type LibraryItemRow } from '../db/library';
-import { getEpisodeCounts, getEpisodesByIds, getPodcasts, type EpisodeRow } from '../db/podcasts';
+import { asHeardBy, getEpisodeCounts, getEpisodesByIds, getPodcasts, type EpisodeRow } from '../db/podcasts';
 import { NOT_HIDDEN, followInfo } from '../db/podcast-follows';
 import { resolveLibraryScope } from '../db/library-views';
 import { buildItemDetail } from '../lib/abs-shapes';
@@ -101,7 +101,7 @@ export async function expandPlaylist(env: Env, pl: PlaylistRow, userId: string) 
   const showIds = [...items.values()].filter((i) => i.media_type === 'podcast').map((i) => i.id);
   const bookItems = [...items.values()].filter((i) => i.media_type !== 'podcast');
   const [pods, counts, episodes, bundles, progress, follows] = await Promise.all([
-    getPodcasts(env, showIds, tenantId),
+    getPodcasts(env, showIds, tenantId).then((p) => asHeardBy(env, userId, p)),
     getEpisodeCounts(env, showIds, tenantId, userId),
     getEpisodesByIds(env, refs.map((r) => r.episode_id).filter((x): x is string => !!x), tenantId),
     loadItemBundles(env, bookItems, tenantId),

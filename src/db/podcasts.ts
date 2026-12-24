@@ -110,18 +110,66 @@ export function libraryFinishRemaining(settingsJson: string | null | undefined):
 }
 
 // How close to its end an episode of this show, or this book, counts as
-// played: the show's own setting, else its library's. One indexed read, run on every
-// session sync (every 30 s per listener).
-export async function itemFinishRemaining(env: Env, itemId: string): Promise<number> {
+// played for this listener: their own setting, else the show's, else its
+// library's. Indexed reads only, run on every session sync (every 30 s per
+// listener).
+export async function itemFinishRemaining(env: Env, itemId: string, userId: string): Promise<number> {
   const row = await env.DB.prepare(
-    `SELECT p.finish_remaining_seconds AS own, l.settings AS settings
+    `SELECT p.finish_remaining_seconds AS own, l.settings AS settings, s.finish_json AS mine
        FROM library_items li
        JOIN libraries l ON l.id = li.library_id
        LEFT JOIN podcasts p ON p.library_item_id = li.id
+       LEFT JOIN podcast_listener_settings s ON s.user_id = ? AND s.library_item_id = li.id
       WHERE li.id = ?`,
-  ).bind(itemId).first<{ own: number | null; settings: string | null }>();
-  if (row?.own != null) return row.own;
+  ).bind(userId, itemId).first<{ own: number | null; settings: string | null; mine: string | null }>();
+  const own = row?.mine != null ? JSON.parse(row.mine) as number | null : row?.own;
+  if (own != null) return own;
   return libraryFinishRemaining(row?.settings);
+}
+
+// How one person listens to a show (migration 0040): what is skipped, and
+// when an episode counts as played. A show answered to a listener must go
+// through one of these two before the shape builders see it, or that person
+// gets the show's old shared settings. The rows they return are for answering
+// only, never for writing back.
+export async function asHeardBy(env: Env, userId: string, shows: Map<string, PodcastRow>): Promise<Map<string, PodcastRow>> {
+  if (!shows.size) return shows;
+  const mine = await listenerSettings(env, userId, [...shows.keys()]);
+  if (!mine.size) return shows;
+  return new Map([...shows].map(([id, p]) => {
+    const own = mine.get(id);
+    return [id, !own ? p : {
+      ...p,
+      skip_json: own.skip_json ?? p.skip_json,
+      finish_remaining_seconds: own.finish_json != null ? JSON.parse(own.finish_json) as number | null : p.finish_remaining_seconds,
+    }];
+  }));
+}
+
+export async function showAsHeardBy(env: Env, userId: string, show: PodcastRow): Promise<PodcastRow> {
+  return (await asHeardBy(env, userId, new Map([[show.library_item_id, show]]))).get(show.library_item_id)!;
+}
+
+type ListenerSettings = { library_item_id: string; skip_json: string | null; finish_json: string | null };
+
+async function listenerSettings(env: Env, userId: string, itemIds: string[]): Promise<Map<string, ListenerSettings>> {
+  const rows = await inChunks<ListenerSettings>(env, itemIds,
+    (m) => `SELECT library_item_id, skip_json, finish_json FROM podcast_listener_settings WHERE library_item_id IN (${m}) AND user_id = ?`, [userId]);
+  return new Map(rows.map((r) => [r.library_item_id, r]));
+}
+
+// Only what is given changes; null is a choice too (nothing skipped, the
+// library's setting). One statement, so two devices changing different
+// settings at once both count.
+export async function setListenerSettings(
+  env: Env, userId: string, itemId: string, tenantId: string, change: { skip?: object | null; finishRemaining?: number | null },
+): Promise<void> {
+  const json = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
+  await env.DB.prepare(
+    `INSERT INTO podcast_listener_settings (user_id, library_item_id, tenant_id, skip_json, finish_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (user_id, library_item_id) DO UPDATE SET
+       skip_json = COALESCE(excluded.skip_json, skip_json), finish_json = COALESCE(excluded.finish_json, finish_json), updated_at = excluded.updated_at`,
+  ).bind(userId, itemId, tenantId, json(change.skip), json(change.finishRemaining), Date.now()).run();
 }
 
 export async function getPodcast(env: Env, itemId: string, tenantId: string): Promise<PodcastRow | null> {

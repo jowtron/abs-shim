@@ -13,8 +13,9 @@ import { wharfConfigured } from '../lib/wharf';
 export const capabilitiesRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
 capabilitiesRoutes.get('/', requireAuth, async (c) => {
-  // The check behind requireCanAdd, which guards both routes these two
-  // booleans describe: POST …/analysis/run and PATCH /api/items/:id/media.
+  // The check behind requireCanAdd, which guards what these two booleans
+  // describe: POST …/analysis/run, and in PATCH /api/items/:id/media
+  // everything that is the show's and not the caller's own.
   const canAdd = await canAddBooks(c);
   return c.json({
     server: 'rhapsode',
@@ -25,6 +26,9 @@ capabilitiesRoutes.get('/', requireAuth, async (c) => {
       // The run route answers 503 without the wharf-router binding.
       listenWithoutAds: canAdd && wharfConfigured(c.env),
       editShowSettings: canAdd,
+      // What is skipped of a show and when an episode counts as played are the
+      // caller's own (migration 0040), and anybody may set theirs.
+      ownListeningSettings: true,
       smartPlaylists: true,
       // recent-episodes?played=1, and numEpisodesIncomplete on a list of shows.
       playedEpisodes: true,

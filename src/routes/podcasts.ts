@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import type { Env } from '../types';
 import { canAddBooks, requireAuth, requireCanAdd, requireTenantOwner, type AuthVars } from '../auth/middleware';
 import { episodeAudioRow, getFolderById, getItem, type LibraryFolderRow, type LibraryItemRow } from '../db/library';
-import { getEpisode, getPodcast, listShowEpisodes, type EpisodeRow, type PodcastRow } from '../db/podcasts';
+import { getEpisode, getPodcast, listShowEpisodes, showAsHeardBy, type EpisodeRow, type PodcastRow } from '../db/podcasts';
 import { progressForShows } from '../db/progress';
 import { followInfo, followShow, hideEpisode, hiddenAmong, unfollowShow, unhideEpisodes } from '../db/podcast-follows';
 import { resolveLibraryScope } from '../db/library-views';
@@ -176,7 +176,7 @@ async function expandedItem(c: C, itemId: string) {
     getFolderById(c.env, item.folder_id, tenantId), getPodcast(c.env, itemId, tenantId), listShowEpisodes(c.env, itemId, tenantId, userId),
     followInfo(c.env, userId, [itemId]),
   ]);
-  return buildPodcastItemExpanded(item, folder!, podcast!, episodes, { follow: follow.get(itemId)! });
+  return buildPodcastItemExpanded(item, folder!, await showAsHeardBy(c.env, userId, podcast!), episodes, { follow: follow.get(itemId)! });
 }
 
 // PUT /api/podcasts/:id/follow {follow} → {following, followers} — shim-only.

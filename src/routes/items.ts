@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { sanitizeHtml } from '../lib/rss';
 import type { Env } from '../types';
-import { requireAuth, requireCanAdd, type AuthVars } from '../auth/middleware';
+import { canAddBooks, requireAuth, type AuthVars } from '../auth/middleware';
 import { buildItemDetail } from '../lib/abs-shapes';
 import { buildItemBundle } from './library';
 import { probeM4b } from '../prober/m4b';
@@ -13,7 +13,7 @@ import { findCatalogCover } from '../lib/cover-from-catalog';
 import { insertListeningSession } from '../db/sessions';
 import { getProgress, progressForShows, progressToAbs } from '../db/progress';
 import { headFromRow, resolveProbeUrl, resolveStreamUrl, streamAudio } from '../storage/resolve';
-import { getEpisode, getPodcast, listShowEpisodes } from '../db/podcasts';
+import { getEpisode, getPodcast, listShowEpisodes, setListenerSettings, showAsHeardBy } from '../db/podcasts';
 import { followInfo, unhideEpisodes } from '../db/podcast-follows';
 import { ensureEpisodeChapters } from '../lib/podcasts';
 import { buildEpisodeExpanded, buildPodcastItemExpanded, normalizeSkip, podcastMetadata } from '../lib/podcast-shapes';
@@ -187,12 +187,13 @@ itemRoutes.get('/:id', async (c) => {
     // snippet of its notes (podcast-shapes, notesForList). Answered whether
     // the caller follows the show or not (`following` says), without the
     // episodes they hid (migration 0028).
-    const [episodes, progress, follow] = await Promise.all([
+    const [episodes, progress, follow, podcast] = await Promise.all([
       listShowEpisodes(c.env, show.item.id, c.get('tenantId'), userRow.id),
       progressForShows(c.env, userRow.id, [show.item.id]),
       followInfo(c.env, userRow.id, [show.item.id]),
+      showAsHeardBy(c.env, userRow.id, show.podcast),
     ]);
-    return c.json(await buildPodcastItemExpanded(show.item, show.folder, show.podcast, episodes, { progress, follow: follow.get(show.item.id)! }));
+    return c.json(await buildPodcastItemExpanded(show.item, show.folder, podcast, episodes, { progress, follow: follow.get(show.item.id)! }));
   }
   const bundle = await buildItemBundle(c.env, c.req.param('id'), c.get('tenantId'));
   if (!bundle) return c.json({ error: 'Item not found' }, 404);
@@ -503,23 +504,30 @@ itemRoutes.post('/:id/play/:episodeId', async (c) => {
     startedAt: now,
     updatedAt: now,
     audioTracks: [episode.audioTrack],
-    libraryItem: await buildPodcastItemExpanded(show.item, show.folder, show.podcast, [ep], { fullNotes: true }),
+    libraryItem: await buildPodcastItemExpanded(show.item, show.folder, await showAsHeardBy(c.env, userRow.id, show.podcast), [ep], { fullNotes: true }),
   });
 });
 
 // PATCH /api/items/:id/media — how ABS clients change a podcast's settings
 // (autoDownloadEpisodes, maxEpisodesToKeep, maxNewEpisodesToDownload,
-// autoDownloadSchedule, tags). Shim extras: `archive`,
-// `markAsFinishedTimeRemaining` (seconds left at which an episode counts as
-// played; null goes back to the library's setting), `skip` (intro/outro and
-// ad skipping for the player, normalizeSkip; null turns it off) and
-// `analyse` (episode analysis: null = auto, 'on', 'off'). Books aren't editable
-// here (their metadata comes from the files); that answers 400.
-itemRoutes.patch('/:id/media', requireCanAdd, async (c) => {
+// autoDownloadSchedule, tags). Shim extras: `archive` and `analyse` (episode
+// analysis: null = auto, 'on', 'off'), which are the show's and need
+// canAdd; and two that are the CALLER's own since migration 0040, so any
+// member may send them: `markAsFinishedTimeRemaining` (seconds left at which
+// an episode counts as played; null goes back to the library's setting) and
+// `skip` (intro/outro and ad skipping for the player, normalizeSkip; null
+// turns it off). Books aren't editable here (their metadata comes from the
+// files); that answers 400.
+const LISTENER_KEYS = ['skip', 'markAsFinishedTimeRemaining'];
+itemRoutes.patch('/:id/media', async (c) => {
   const tenantId = c.get('tenantId');
   const show = await loadPodcastItem(c.env, c.req.param('id'), tenantId);
   if (!show) return c.json({ error: 'Only podcast settings can be changed here' }, 400);
-  const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+  const body = (await c.req.json().catch(() => null) ?? {}) as Record<string, unknown>;
+  const userId = c.get('userId');
+  const isOwnOnly = Object.keys(body).length > 0 && Object.keys(body).every((k) => LISTENER_KEYS.includes(k));
+  if (!isOwnOnly && !(await canAddBooks(c))) return c.json({ error: 'The library owner has not enabled adding books for members' }, 403);
+  const own: Parameters<typeof setListenerSettings>[4] = {};
   const sets: string[] = [];
   const binds: unknown[] = [];
   const bool = (k: string, col: string) => { if (typeof body[k] === 'boolean') { sets.push(`${col} = ?`); binds.push(body[k] ? 1 : 0); } };
@@ -533,12 +541,11 @@ itemRoutes.patch('/:id/media', requireCanAdd, async (c) => {
   int('maxNewEpisodesToDownload', 'max_new_episodes_to_download');
   const fin = body['markAsFinishedTimeRemaining'];
   if (fin === null || (typeof fin === 'number' && Number.isFinite(fin) && fin >= 0 && fin <= 3600)) {
-    sets.push('finish_remaining_seconds = ?'); binds.push(fin === null ? null : Math.round(fin));
+    own.finishRemaining = fin === null ? null : Math.round(fin);
   }
-  if ('skip' in body) {
-    const skip = normalizeSkip(body['skip']);
-    sets.push('skip_json = ?'); binds.push(skip ? JSON.stringify(skip) : null);
-  }
+  if ('skip' in body) own.skip = normalizeSkip(body['skip']);
+  const changesOwn = Object.keys(own).length > 0;
+  if (changesOwn) await setListenerSettings(c.env, userId, show.item.id, tenantId, own);
   // Episode analysis (src/lib/episode-analysis.ts): null = auto, 'on', 'off'.
   const analyse = body['analyse'];
   if (analyse === null || analyse === 'on' || analyse === 'off' || analyse === 'auto') {
@@ -566,10 +573,9 @@ itemRoutes.patch('/:id/media', requireCanAdd, async (c) => {
     await c.env.DB.prepare("DELETE FROM episode_analysis WHERE library_item_id = ? AND state = 'queued'").bind(show.item.id).run();
   }
   const fresh = (await loadPodcastItem(c.env, show.item.id, tenantId))!;
-  const userId = c.get('userId');
-  const [episodes, follow] = await Promise.all([
-    listShowEpisodes(c.env, show.item.id, tenantId, userId), followInfo(c.env, userId, [show.item.id]),
+  const [episodes, follow, podcast] = await Promise.all([
+    listShowEpisodes(c.env, show.item.id, tenantId, userId), followInfo(c.env, userId, [show.item.id]), showAsHeardBy(c.env, userId, fresh.podcast),
   ]);
-  const libraryItem = await buildPodcastItemExpanded(fresh.item, fresh.folder, fresh.podcast, episodes, { follow: follow.get(show.item.id)! });
-  return c.json({ updated: sets.length > 0, libraryItem });
+  const libraryItem = await buildPodcastItemExpanded(fresh.item, fresh.folder, podcast, episodes, { follow: follow.get(show.item.id)! });
+  return c.json({ updated: sets.length > 0 || changesOwn, libraryItem });
 });

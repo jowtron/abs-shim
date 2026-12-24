@@ -94,6 +94,7 @@ export async function removeMember(env: Env, tenantId: string, userId: string): 
   await env.DB.batch([
     env.DB.prepare('DELETE FROM tenant_members WHERE tenant_id = ? AND user_id = ?').bind(tenantId, userId),
     env.DB.prepare('DELETE FROM podcast_follows WHERE user_id = ? AND tenant_id = ?').bind(userId, tenantId),
+    env.DB.prepare('DELETE FROM podcast_listener_settings WHERE user_id = ? AND tenant_id = ?').bind(userId, tenantId),
   ]);
   for (const id of shows) {
     await env.DB.prepare(

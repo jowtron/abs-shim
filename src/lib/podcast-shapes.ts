@@ -40,7 +40,8 @@ function titleIgnorePrefix(title: string | null): string | null {
   return m ? `${m[2]}, ${m[1]}` : title;
 }
 
-// A show's intro/outro skipping (migration 0020), applied by the player.
+// A show's intro/outro skipping (migration 0020; each listener's own since
+// 0040: a PodcastRow must have been through asHeardBy), applied by the player.
 // Each end is skipped by whole chapters or by seconds, never both; chapters
 // win when both are sent. Anything else is dropped, and nothing left = null.
 // `ads` (2026-10-13): which of an episode's analysed ad ranges the player

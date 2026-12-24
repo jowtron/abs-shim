@@ -190,6 +190,7 @@ export function itemDeleteStatements(env: Env, itemId: string): D1PreparedStatem
     // Everyone's follows and hidden episodes of a deleted show (the
     // library_items cascade would take them too; said here like the rest).
     env.DB.prepare('DELETE FROM podcast_follows WHERE library_item_id = ?').bind(itemId),
+    env.DB.prepare('DELETE FROM podcast_listener_settings WHERE library_item_id = ?').bind(itemId),
     env.DB.prepare('DELETE FROM podcast_episode_hidden WHERE library_item_id = ?').bind(itemId),
     env.DB.prepare('DELETE FROM archive_requests WHERE library_item_id = ?').bind(itemId),
     env.DB.prepare('DELETE FROM video_progress WHERE library_item_id = ?').bind(itemId),

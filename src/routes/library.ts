@@ -7,7 +7,7 @@ import {
   listItemsByLibrary, listLibraries, loadItemBundles,
   type LibraryFolderRow, type LibraryItemRow,
 } from '../db/library';
-import { getEpisodeCounts, getPodcasts, type EpisodeRow, type PodcastRow } from '../db/podcasts';
+import { asHeardBy, getEpisodeCounts, getPodcasts, type EpisodeRow, type PodcastRow } from '../db/podcasts';
 import { FOLLOWED_AND_VISIBLE, NOT_HIDDEN, followInfo, followedShowIds } from '../db/podcast-follows';
 import { buildEpisodeExpanded, buildPodcastItemMinified, buildPodcastOld } from '../lib/podcast-shapes';
 import { buildOpml } from '../lib/rss';
@@ -485,7 +485,7 @@ type PodcastScope = NonNullable<Awaited<ReturnType<typeof resolveLibraryScope>>>
 async function podcastItemsMinified(env: Env, items: LibraryItemRow[], tenantId: string, userId: string) {
   const ids = items.map((i) => i.id);
   const [pods, counts, follows] = await Promise.all([
-    getPodcasts(env, ids, tenantId), getEpisodeCounts(env, ids, tenantId, userId), followInfo(env, userId, ids),
+    getPodcasts(env, ids, tenantId).then((p) => asHeardBy(env, userId, p)), getEpisodeCounts(env, ids, tenantId, userId), followInfo(env, userId, ids),
   ]);
   return Promise.all(items.filter((i) => pods.has(i.id))
     .map((i) => buildPodcastItemMinified(i, pods.get(i.id)!, counts.get(i.id), follows.get(i.id))));
@@ -582,7 +582,7 @@ async function showsFor(env: Env, itemIds: string[], tenantId: string, userId: s
     for (const row of r.results) items.set(row.id, row);
   }
   const [pods, counts, follows] = await Promise.all([
-    getPodcasts(env, uniq, tenantId), getEpisodeCounts(env, uniq, tenantId, userId), followInfo(env, userId, uniq),
+    getPodcasts(env, uniq, tenantId).then((p) => asHeardBy(env, userId, p)), getEpisodeCounts(env, uniq, tenantId, userId), followInfo(env, userId, uniq),
   ]);
   const folderIds = [...new Set([...items.values()].map((i) => i.folder_id))];
   const folders = new Map<string, LibraryFolderRow>();

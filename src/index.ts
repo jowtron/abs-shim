@@ -328,7 +328,7 @@ const patchProgress = async (c: Context<{ Bindings: Env; Variables: AuthVars }>)
   if (typeof body['hideFromContinueListening'] === 'boolean') patch.hideFromContinueListening = body['hideFromContinueListening'];
   const itemId = c.req.param('itemId')!;
   const episodeId = c.req.param('episodeId') ?? null;
-  const row = await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, played: playedRules(c.env, itemId, { heardAt: body['lastUpdate'] }) });
+  const row = await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, played: playedRules(c.env, itemId, userRow.id, { heardAt: body['lastUpdate'] }) });
   return c.json(await progressToAbs(c.env, row));
 };
 // Batch progress update. ShelfPlayer fires this in addition to per-session
@@ -351,7 +351,7 @@ app.patch('/api/me/progress/batch/update', requireAuth, async (c) => {
     if (typeof entry['isFinished'] === 'boolean') patch.isFinished = entry['isFinished'];
     if (typeof entry['hideFromContinueListening'] === 'boolean') patch.hideFromContinueListening = entry['hideFromContinueListening'];
     const episodeId = typeof entry['episodeId'] === 'string' && entry['episodeId'] ? entry['episodeId'] : null;
-    await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, played: playedRules(c.env, itemId, { heardAt: entry['lastUpdate'] }) });
+    await upsertProgress(c.env, { userId: userRow.id, itemId, episodeId, patch, played: playedRules(c.env, itemId, userRow.id, { heardAt: entry['lastUpdate'] }) });
   }
   return c.body(null, 200);
 });
@@ -364,9 +364,9 @@ app.patch('/api/me/progress/:itemId/:episodeId', requireAuth, patchProgress);
 // played whatever the client said, as ABS applies its
 // markAsFinishedTimeRemaining to every update, and a replay un-marks it.
 // `playStartedAt` is a session sync's own session start.
-function playedRules(env: Env, itemId: string, when: { playStartedAt?: number; heardAt?: unknown }): PlayedRules {
+function playedRules(env: Env, itemId: string, userId: string, when: { playStartedAt?: number; heardAt?: unknown }): PlayedRules {
   return {
-    finishRemaining: () => itemFinishRemaining(env, itemId),
+    finishRemaining: () => itemFinishRemaining(env, itemId, userId),
     playStartedAt: when.playStartedAt ?? null,
     heardAt: typeof when.heardAt === 'number' ? when.heardAt : null,
   };
@@ -436,7 +436,7 @@ app.post('/api/session/:id/sync', requireAuth, async (c) => {
         duration,
         progress: Math.min(currentTime / duration, 1),
       },
-      played: playedRules(c.env, session.library_item_id, { playStartedAt: session.date_started }),
+      played: playedRules(c.env, session.library_item_id, userRow.id, { playStartedAt: session.date_started }),
     });
   }
   return c.body(null, 200);
