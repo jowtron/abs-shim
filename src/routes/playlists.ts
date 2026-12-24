@@ -242,9 +242,19 @@ playlistRoutes.patch('/:id', async (c) => {
   sets.push('updated_at = ?'); binds.push(Date.now());
   await c.env.DB.prepare(`UPDATE playlists SET ${sets.join(', ')} WHERE id = ?`).bind(...binds, pl.id).run();
   if (Array.isArray(body['items']) && !parseRules(pl.rules)) {
-    const refs = await validRefs(c, pl.library_id, body['items']);
-    await c.env.DB.prepare('DELETE FROM playlist_items WHERE playlist_id = ?').bind(pl.id).run();
-    await appendRefs(c.env, pl.id, refs);
+    // An order only moves what is there. It used to be written as "delete all,
+    // insert these", so an episode another device had added a moment before was
+    // dropped without a word, and one it had taken out came back. What the
+    // order leaves out keeps its place after the rest.
+    const named = (body['items'] as Array<Record<string, unknown>>).slice(0, 500).filter((r) => typeof r?.['libraryItemId'] === 'string');
+    if (named.length) {
+      await c.env.DB.batch([
+        c.env.DB.prepare('UPDATE playlist_items SET position = position + ? WHERE playlist_id = ?').bind(named.length, pl.id),
+        ...named.map((r, i) => c.env.DB.prepare(
+          `UPDATE playlist_items SET position = ? WHERE playlist_id = ? AND library_item_id = ? AND COALESCE(episode_id, '') = ?`,
+        ).bind(i + 1, pl.id, r['libraryItemId'] as string, typeof r['episodeId'] === 'string' ? r['episodeId'] : '')),
+      ]);
+    }
   }
   const fresh = (await c.env.DB.prepare('SELECT * FROM playlists WHERE id = ?').bind(pl.id).first<PlaylistRow>())!;
   return c.json(await expandPlaylist(c.env, fresh, c.get('userId')));
