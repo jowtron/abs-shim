@@ -1,6 +1,8 @@
 # Opus books served as MP4 to the iPhone app: the design
 
-Status: reviewed 2026-12-26 (see "Review" at the end), ready to build locally. Not deployed. Ask Joseph before it goes live.
+Status: reviewed 2026-12-26 (see "Review" at the end). The server's half is built (same day, branch `opus-mp4`), the app's is not. Not deployed. Ask Joseph before it goes live.
+
+Code: `src/lib/opus-mp4.ts` (the index and the range arithmetic), `src/lib/mp4-views.ts` (the cron job and the answers), `src/db/mp4-views.ts` (the row), `scripts/opus-mp4/` (tests, and `local.ts`: a local server with ready books). What turned out different from the reviewed text is corrected in place and listed under "Built" near the end.
 
 ## Why
 
@@ -17,13 +19,13 @@ A view is one exact sequence of bytes, named by its **version**: the first 16 he
 ## Addresses
 
 - `GET /public/session/:id/track/:n/mp4/:version.m4a`, beside today's session track route. Authorised as that route is (knowing the session id), with the session's tenant carried into every lookup. An episode session answers 404.
-- `GET /api/items/:id/file/:fileId/mp4/:version.m4a`, behind `requireAuth`, tenant from the token, through `getStreamingTarget`. For when there is no session, and for downloads. A podcast item answers 404. `getStreamingTarget` falls back to the item's first file for an unknown `fileId`; the version check makes that a 404 here.
+- `GET /api/items/:id/file/:fileId/mp4/:version.m4a`, behind `requireAuth`, tenant from the token, through `getMp4Target`. For when there is no session, and for downloads. A podcast item answers 404. Not through `getStreamingTarget`: that falls back to the item's first file for an unknown `fileId`, and with that file's own version in the address the version check would let it through. Here an unknown `fileId` is a 404.
 
 Both end in `.m4a` because `AVPlayer` believes the extension over the content type, and `.m4a` is what the phone test used. Both answer GET and HEAD with `Content-Type: audio/mp4`, `Accept-Ranges: bytes`, `ETag: "<version>"` and an exact `Content-Length`.
 
 - No `Range`: 200, the whole view. `bytes=a-b`, `bytes=a-` and `bytes=-n`: 206 covering exactly what was asked (clamped to the end), never shorter. Start past the end: 416 with `Content-Range: bytes */<size>`. Several ranges in one header: treated as no Range.
 - `If-Range`: when it is not exactly the `ETag`, the Range is ignored and the whole view is sent (200). This is what makes a resumed download safe.
-- HEAD is answered from the D1 row alone: no R2 read, no storage read.
+- HEAD is answered from the D1 row alone: no R2 read, no storage read. A Range on it is ignored (RFC 9110 defines Range for GET only), so it always describes the whole view.
 - 404 when the file has no ready view, or the version in the address is not the row's.
 - 502 when the storage read fails before our headers are sent (see "Serving"). Never a 206 header followed by a body known to be wrong.
 - Never log the raw URL (the signed-in address carries `?token=`); the request logger already redacts.
@@ -72,8 +74,8 @@ Log one line per build to the cron log (`[mp4] built|refused|failed <audio id> <
 - **One sequential read of the whole file**, through `resolveProbeUrl` (with its headers: WebDAV) and `fetchLink`, never `resolveStreamUrl` (for WebDAV that is this Worker's own proxy address: 522). The first response must be a 206 whose `Content-Range` total equals `audio_files.size_bytes`; a different total is `refused: 'not the size the scan recorded'`. When the body ends early, reopen from the scanner's position, up to 3 times; then `failed`.
 - A read that delivered every byte asked for and still ends inside a page is a truncated file: `refused`. A read that delivered fewer bytes is `failed`. (The spike called both "file ends inside a page" and would have refused a book for good over a dropped connection.)
 - The scanner and `buildIndex` are the spike's `opus-mp4.mjs`, ported to TypeScript in `src/lib/opus-mp4.ts`, with `PageScanner` always from byte 0 and never in sync mode. Any error the scan or the build throws with all bytes delivered ("no page at …", a count that doesn't add up) is a refusal, not a failure.
-- **Limits, checked while scanning** so memory never gets the chance: 6,000,000 packets (33 hours at the usual 20 ms a packet), 400,000 pages, file under 0xF0000000 bytes. Over a limit: refused, and the book stays "download to play".
-- **Memory**: the build must stay under 64 MB at the packet limit, measured (see tests). The spike used 23–48 MB for 1.8 million packets with six buffers and arrays that grow by copying; measured here, its arrays cost roughly 15–20 bytes a packet at the peak. To get there: one read buffer; grow in fixed blocks or allocate exactly; let go of the scan arrays (`lace`, `dur`) before the tables are assembled; write the `stz2` payload once. If 64 MB can't be met at 6,000,000, lower the packet limit until it is, and say so in the report.
+- **Limits, checked while scanning** so memory never gets the chance: 6,000,000 packets (33 hours at the usual 20 ms a packet), 400,000 pages, file under 0xF0000000 bytes, 500,000 changes of packet length (each is a table entry; real encoders use one length throughout, but a file that alternates would cost 8 bytes a packet). Over a limit: refused, and the book stays "download to play".
+- **Memory**: the build must stay under 64 MB at the packet limit, measured (see tests). The spike used 23–48 MB for 1.8 million packets with six buffers and arrays that grow by copying; measured here, its arrays cost roughly 15–20 bytes a packet at the peak. To get there: one read buffer; grow in fixed blocks or allocate exactly; write the `stz2` payload once. As built there are no scan arrays: the tables grow while the pages go by (2 bytes a packet), and are written once, straight into the finished prefix, with room behind it for the moves so that naming it needs no second copy. Measured with every limit nearly reached at once (5,999,984 packets, 387,098 pages, every one of them ending inside a packet): 57 MB in Node, assuming nothing is freed while the prefix is written, and 52 MB over the idle Worker in workerd. If 64 MB can't be met at 6,000,000, lower the packet limit until it is, and say so in the report.
 - **Refused** (each with its reason): pages of more than one serial number (chained or multiplexed); not Opus; OpusHead version not 1, or channel mapping family not 0 (more than stereo was never tried in `AVPlayer`); audio not starting on a fresh page after OpusTags; a packet over three pages; a page continuing a packet that isn't open, or the reverse; a file ending inside a packet or a page; pages after the end-of-stream page; a packet that is not valid Opus audio (empty, a code 3 packet of one byte, over 120 ms); **a packet over 61,440 bytes** (RFC 7845's limit; the size table is 16-bit and the spike wrapped it silently, checked: a 70,000-byte packet gave a wrong index); granule positions that disagree with the packets' lengths on any page but the last (holes); **a first granule position that isn't the first page's own samples** (`base ≠ 0`: a recording cut from a live stream; `probeOgg` then reports a longer book than there is); a last granule position beyond the packets; nothing to play; over a limit.
 - **The view's length must equal the row's `duration_seconds` within 0.05 s**, else `refused: 'length differs from the scan'`. The app's timeline keeps the server's numbers, and this is what makes the two agree.
 - The MP4 itself, as the spike writes it: `stz2` with 16-bit sizes (or a constant-size `stsz` when all packets are one size), one `stts` run per change of packet length, `stco` (32-bit; `co64` is dropped with the size limit), `sgpd`/`sbgp` `roll` for 80 ms of pre-roll, an edit list for the pre-skip and the end trim, version-1 boxes when the track is longer than 2^32 samples (24.8 hours). **That last path the spike never ran in `AVPlayer`**: its file was ten hours. ffprobe reads a 27.8-hour view correctly (checked); the simulator test below is required.
@@ -83,7 +85,7 @@ Log one line per build to the cron log (`[mp4] built|refused|failed <audio id> <
 1. One D1 query gives the audio row with its view (`LEFT JOIN`); the folder comes as today. Check the version. HEAD stops here.
 2. The part of the Range inside the prefix comes from R2 with a ranged `get`. A missing R2 object: 404, and the row is set to `failed` with `next_try_at = now` so it is rebuilt.
 3. The part past the prefix is **one Range read of the original**, through `resolveProbeUrl` and `fetchWithHeaderTimeout` (so `fetchLink` renews a pCloud link that answers 410), with one retry on a hang or a 5xx, as `streamAudio` does. This is the same for pCloud, S3, WebDAV and filedn: the view never answers 302 and follows none.
-4. That response must be a 206 whose `Content-Range` is exactly the range asked for, with the total equal to `source_size`. **Wait for its headers before sending ours**: anything else cancels it and answers 502. A total that differs from `source_size` also sets the row to `failed` with `next_try_at = now` (the file was replaced; the rebuild will refuse it). A 200, a short range or an error is only a 502: one odd answer from a backend must not cost a view.
+4. That response must be a 206 whose `Content-Range` is exactly the range asked for, with the total equal to `source_size`. **Wait for its headers before sending ours**: anything else cancels it and answers 502. A total that differs from `source_size`, in a 206 or in a 416 (a replacement shorter than where the range starts), also sets the row to `failed` with `next_try_at = now` (the file was replaced; the rebuild will refuse it). A 200, a short range or an error is only a 502: one odd answer from a backend must not cost a view.
 5. `moves` are kept in a small per-isolate memo by version (at most 8 entries and 8 MB; oldest out). `planRead` widens the read by at most one page header and one packet piece when a move straddles an end of the range.
 6. No move inside the range: the storage body is piped through natively (`FixedLengthStream`, as the spike does, the prefix first with `preventClose`). Else the spike's `Mover`, with a 64 KiB BYOB buffer, awaiting each write. A body that ends short errors the stream, which is what `AVPlayer` retries by itself.
 
@@ -131,6 +133,19 @@ The spike's `opus-mp4.mjs` stays in pholia-ios as the reference. Server tests ar
 14. **Real `AVPlayer` in the simulator against local Rhapsode**: seeks across a ten-hour book, a book of several Opus files (the boundary), 3×, a file with many split packets, a download of the view played offline.
 15. **iOS 18**: items 7 and 14 on an iOS 18 simulator or phone. Only the iOS 27 runtime is installed on this Mac today. Until this passes, the iOS 26 gate stays.
 16. After the deploy, with Joseph's yes: one real book from pCloud and one from the WebDAV NAS, on a phone just restarted (the simulator's short silence after a boot was never explained), then on mobile data.
+
+## Built (2026-12-26): the server's half
+
+How to run the tests (each about a minute or less, no simulator, nothing leaves the Mac):
+
+- `npx tsx scripts/opus-mp4/index.test.ts`: 1, 2, 4, 6 in Node, 7 with ffprobe. Needs ffmpeg and the spike.
+- `npx tsx scripts/opus-mp4/server.test.ts`: 3, 5, 8, 9 (the server's side), 10, 11, 12, 13, through the real routes in local workerd. For 12 it also runs the code from before this feature (commit `38a6d18`) on the same data and compares the answers.
+- `npx tsx scripts/opus-mp4/server.test.ts memory`: 6 in workerd, read from its inspector.
+- `npx tsx scripts/opus-mp4/local.ts`: a local Rhapsode with ready books, for the app work. It prints the address, the account and how to rebuild or remove a view.
+
+Different from the reviewed text, and corrected above: `getMp4Target` instead of `getStreamingTarget`; one pass that builds the tables instead of scan arrays; a limit on changes of packet length; a 416 with another total counts as a replaced file. Also refused, although not on the list: a second beginning-of-stream page with the same serial number, and a file with no granule position at all. A kept `reason` never holds an address (a fetch error can quote a storage link).
+
+**Don't put these tests back on plain `wrangler dev`.** Its inspector proxy sends wrangler's own node process a local HTTP request for every console line and inspector message; a few thousand quick requests, or a test polling the inspector, used up the Mac's ports (about 27,000 sockets). `scripts/opus-mp4/dev.mjs` starts the same server without that proxy, and the harness counts sockets and stops a run that passes 500.
 
 ## Review (2026-12-26)
 
