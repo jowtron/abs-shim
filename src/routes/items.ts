@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { sanitizeHtml } from '../lib/rss';
 import type { Env } from '../types';
 import { canAddBooks, requireAuth, type AuthVars } from '../auth/middleware';
-import { buildItemDetail } from '../lib/abs-shapes';
+import { buildItemDetail, mp4Field } from '../lib/abs-shapes';
+import { serveMp4View } from '../lib/mp4-views';
 import { buildItemBundle } from './library';
 import { probeM4b } from '../prober/m4b';
 import { probeOgg } from '../prober/ogg';
@@ -18,7 +19,7 @@ import { followInfo, unhideEpisodes } from '../db/podcast-follows';
 import { ensureEpisodeChapters } from '../lib/podcasts';
 import { buildEpisodeExpanded, buildPodcastItemExpanded, normalizeSkip, podcastMetadata } from '../lib/podcast-shapes';
 import { streamEpisode } from '../lib/episode-stream';
-import { getBookMetadata, getFolderById, getItem, getStreamingTarget, type AudioFileRow } from '../db/library';
+import { getBookMetadata, getFolderById, getItem, getMp4Target, getStreamingTarget, type AudioFileRow } from '../db/library';
 import { tryServeMoovRange, warmMoovCache } from '../storage/moov-cache';
 import { tryServeByteRange, warmByteChunk, estimateByteOffsetForTime, CHUNK_SIZE } from '../storage/byte-cache';
 
@@ -287,6 +288,14 @@ itemRoutes.get('/:id/file/:fileId', async (c) => {
   return finish(await streamAudio(c.env, target.folder, target.audio, c.req.raw));
 });
 
+// The same file as an MP4 the iPhone's player can seek in, for Ogg Opus books
+// whose index is ready (docs/OPUS_MP4.md). `:view` is '<version>.m4a'.
+itemRoutes.get('/:id/file/:fileId/mp4/:view', async (c) => {
+  const target = await getMp4Target(c.env, c.req.param('id'), c.req.param('fileId'), c.get('tenantId'));
+  if (!target) return c.json({ error: 'No such view' }, 404);
+  return serveMp4View(c.env, c.executionCtx, c.req.raw, target.audio, target.folder, c.req.param('view'));
+});
+
 function asAttachment(r: Response, audio: AudioFileRow): Response {
   if (r.status >= 300 && r.status < 400) return r;
   // rel_path is a plain path; only the legacy filedn_url is URL-encoded.
@@ -327,6 +336,7 @@ itemRoutes.post('/:id/play', async (c) => {
       title: af2.metadata.filename,
       startOffset,
       contentUrl: `/api/items/${bundle.item.id}/file/${af.ino ?? af.index}`,
+      ...mp4Field(bundle.item.id, bundle.audioFiles[i], bundle.mp4Views),
     };
   });
 

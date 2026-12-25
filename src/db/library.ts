@@ -2,6 +2,7 @@ import type { Env } from '../types';
 import { getEpisodeForFile, type EpisodeRow } from './podcasts';
 import { episodeExt, episodeMime } from '../lib/podcast-shapes';
 import { findHoldForFile, type HoldRow } from '../lib/episode-holds';
+import { loadMp4Views, MP4_VIEW_COLUMNS, MP4_VIEW_JOIN, type JoinedView, type Mp4View } from './mp4-views';
 
 export type LibraryRow = {
   id: string;
@@ -302,6 +303,49 @@ export async function getStreamingTarget(
   return { audio, folder };
 }
 
+// The same for a file's MP4 view (docs/OPUS_MP4.md): books only, with the view
+// joined to the audio row. Two differences from getStreamingTarget: an unknown
+// fileId is nothing rather than the first file (that file's own version in the
+// address would otherwise let a wrong id through), and only this query pays
+// for the join.
+export type Mp4Target = { audio: AudioFileRow & JoinedView; folder: LibraryFolderRow };
+export async function getMp4Target(env: Env, itemId: string, fileId: string, tenantId: string): Promise<Mp4Target | null> {
+  const item = await env.DB.prepare(
+    "SELECT folder_id FROM library_items WHERE id = ? AND tenant_id = ? AND media_type <> 'podcast' LIMIT 1",
+  ).bind(itemId, tenantId).first<{ folder_id: string }>();
+  if (!item) return null;
+  const n = Number(fileId);
+  const [audio, folder] = await Promise.all([
+    env.DB.prepare(
+      `SELECT af.*, ${MP4_VIEW_COLUMNS} FROM audio_files af ${MP4_VIEW_JOIN}
+       WHERE af.library_item_id = ? AND af.tenant_id = ? AND (af.ino = ? OR af.index_no = ?)
+       ORDER BY (af.ino = ?) DESC LIMIT 1`,
+    ).bind(itemId, tenantId, fileId, Number.isFinite(n) ? n : -1, fileId).first<AudioFileRow & JoinedView>(),
+    getFolderById(env, item.folder_id, tenantId),
+  ]);
+  return audio && folder ? { audio, folder } : null;
+}
+
+// For a listening session's track n. Knowing the session id is the permission,
+// as on /public/session/:id/track/:n, and the session's tenant is carried into
+// every lookup. An episode's session has no view.
+export async function getMp4SessionTarget(env: Env, sessionId: string, track: number): Promise<Mp4Target | null> {
+  const session = await env.DB.prepare(
+    `SELECT s.library_item_id, li.folder_id, li.tenant_id
+       FROM listening_sessions s JOIN library_items li ON li.id = s.library_item_id
+      WHERE s.id = ? AND s.episode_id IS NULL AND li.media_type <> 'podcast'`,
+  ).bind(sessionId).first<{ library_item_id: string; folder_id: string; tenant_id: string }>();
+  if (!session || !Number.isInteger(track)) return null;
+  const [audio, folder] = await Promise.all([
+    env.DB.prepare(
+      `SELECT af.*, ${MP4_VIEW_COLUMNS} FROM audio_files af ${MP4_VIEW_JOIN}
+       WHERE af.library_item_id = ? AND af.index_no = ? AND af.tenant_id = ?`,
+    ).bind(session.library_item_id, track, session.tenant_id).first<AudioFileRow & JoinedView>(),
+    getFolderById(env, session.folder_id, session.tenant_id),
+  ]);
+  return audio && folder ? { audio, folder } : null;
+}
+
 // An episode dressed as an audio_files row, so the streaming code that takes
 // one doesn't need a second path. Archived: rel_path on the library's own
 // storage. Not archived: no rel_path and the enclosure URL in filedn_url —
@@ -362,6 +406,8 @@ export type ItemBundleRows = {
   metadata: BookMetadataRow | null;
   audioFiles: AudioFileRow[];
   chapters: ChapterRow[];
+  // Usable MP4 views of the Ogg Opus files, by audio file id.
+  mp4Views: Map<string, Mp4View>;
 };
 
 // Items whose folder row is missing (or belongs to another tenant) are
@@ -376,6 +422,7 @@ export async function loadItemBundles(env: Env, items: LibraryItemRow[], tenantI
     selectByItemIds<AudioFileRow>(env, (m) => `SELECT * FROM audio_files WHERE library_item_id IN (${m}) AND tenant_id = ? ORDER BY library_item_id, index_no ASC`, ids, [tenantId]),
     selectByItemIds<ChapterRow>(env, (m) => `SELECT * FROM chapters WHERE library_item_id IN (${m}) ORDER BY library_item_id, chapter_index ASC`, ids, []),
   ]);
+  const mp4Views = await loadMp4Views(env, audio, tenantId);
   const folderById = new Map(folders.map((f) => [f.id, f]));
   const metaByItem = new Map(metas.map((m) => [m.library_item_id, m]));
   const audioByItem = new Map<string, AudioFileRow[]>();
@@ -391,6 +438,7 @@ export async function loadItemBundles(env: Env, items: LibraryItemRow[], tenantI
       metadata: metaByItem.get(item.id) ?? null,
       audioFiles: audioByItem.get(item.id) ?? [],
       chapters: chapByItem.get(item.id) ?? [],
+      mp4Views,
     });
   }
   return out;
