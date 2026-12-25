@@ -1,0 +1,40 @@
+# A local Rhapsode for the tests and for app work (local.ts). Never deployed:
+# no routes, no crons (the real cron includes a crawler that must not run from
+# here), no real database id, and every secret below is made up.
+name = "rhapsode-mp4-local"
+main = "dev-worker.ts"
+compatibility_date = "2026-04-15"
+
+[vars]
+JWT_SECRET = "made-up-for-local-tests-only-0123456789"
+SETTINGS_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+PUBLIC_ORIGIN = "http://127.0.0.1"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rhapsode-mp4-local"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../migrations"
+
+[[r2_buckets]]
+binding = "COVERS"
+bucket_name = "local-covers"
+
+[[durable_objects.bindings]]
+name = "SESSION"
+class_name = "ListeningSessionDO"
+[[durable_objects.bindings]]
+name = "SIGNUP_LIMITER"
+class_name = "SignupRateLimitDO"
+[[durable_objects.bindings]]
+name = "ARCHIVE_EXTRACT"
+class_name = "ArchiveExtractDO"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ListeningSessionDO", "SignupRateLimitDO", "ArchiveExtractDO"]
+
+[assets]
+directory = "../../web"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
