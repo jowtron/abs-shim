@@ -42,7 +42,8 @@ import { listSessionsByUser } from './db/sessions';
 import { userListeningStats, userYearStats } from './db/stats';
 import { headFromRow, streamAudio } from './storage/resolve';
 import { streamEpisode } from './lib/episode-stream';
-import { getFolderById, getFolderByIdUnscoped, getStreamingTarget } from './db/library';
+import { getFolderById, getFolderByIdUnscoped, getMp4SessionTarget, getStreamingTarget } from './db/library';
+import { runMp4Tick, serveMp4View } from './lib/mp4-views';
 import { ADMIN_HTML } from './lib/admin-html';
 import { LANDING_HTML } from './lib/landing-html';
 import { OPS_HTML } from './lib/ops-html';
@@ -163,6 +164,13 @@ app.get('/public/session/:id/track/:trackIndex', async (c) => {
   const folder = await getFolderById(c.env, session.folder_id, session.tenant_id);
   if (!folder) return c.json({ error: 'Folder not found' }, 404);
   return streamAudio(c.env, folder, audio, c.req.raw);
+});
+
+// The same track as MP4 (docs/OPUS_MP4.md), for a book whose files are Ogg Opus.
+app.get('/public/session/:id/track/:trackIndex/mp4/:view', async (c) => {
+  const target = await getMp4SessionTarget(c.env, c.req.param('id'), Number(c.req.param('trackIndex')));
+  if (!target) return c.json({ error: 'No such view' }, 404);
+  return serveMp4View(c.env, c.executionCtx, c.req.raw, target.audio, target.folder, c.req.param('view'));
 });
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
@@ -912,6 +920,13 @@ export default {
       audiblePushPump(env)
         .then((log) => { if (log.length) console.log('[audible] push: ' + log.join(' | ')); })
         .catch((e: Error) => console.error('[audible] push failed: ' + e.message)),
+    );
+    // The MP4 index of one Opus book, or the daily clear-out of old ones
+    // (src/lib/mp4-views.ts): up to 8 minutes of reading, one at a time.
+    ctx.waitUntil(
+      runMp4Tick(env)
+        .then((log) => { for (const line of log) console.log('[mp4] ' + line); })
+        .catch((e: Error) => console.error('[mp4] tick failed: ' + e.message)),
     );
     // A node that stopped reporting on rclone's pCloud token is as quiet as
     // a revoked one.

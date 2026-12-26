@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { loadMp4Views } from '../db/mp4-views';
 import type { Env } from '../types';
 import { requireAuth, requireTenantOwner, type AuthVars } from '../auth/middleware';
 import {
@@ -463,7 +464,8 @@ export async function buildItemBundle(env: Env, itemId: string, tenantId: string
     getAudioFiles(env, item.id, tenantId),
     getChapters(env, item.id),
   ]);
-  return { item, folder, metadata, audioFiles, chapters };
+  const mp4Views = await loadMp4Views(env, audioFiles, tenantId);
+  return { item, folder, metadata, audioFiles, chapters, mp4Views };
 }
 
 // ─── Podcast libraries ───────────────────────────────────────────────────────

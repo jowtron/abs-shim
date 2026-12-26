@@ -6,6 +6,7 @@ import type {
   AudioFileRow, BookMetadataRow, ChapterRow, LibraryFolderRow,
   LibraryItemRow, LibraryRow,
 } from '../db/library';
+import type { Mp4View } from '../db/mp4-views';
 import { derivedId } from './ids';
 import { splitPersonNames } from './names';
 import { storageLabel } from './storage-label';
@@ -62,7 +63,22 @@ type ItemBundle = {
   metadata: BookMetadataRow | null;
   audioFiles: AudioFileRow[];
   chapters: ChapterRow[];
+  mp4Views?: Map<string, Mp4View>;
 };
+
+// Not an ABS field: a track that can also be had as MP4 says where (Ogg Opus
+// books, docs/OPUS_MP4.md). A contract with the native Pholia app: add to it,
+// never rename. Everything else about the track stays the original file's, so
+// clients that don't know the field play what they always did.
+export function mp4Field(itemId: string, a: AudioFileRow | undefined, views: Map<string, Mp4View> | undefined) {
+  const view = a && views?.get(a.id);
+  if (!view) return {};
+  return { mp4: {
+    contentUrl: `/api/items/${itemId}/file/${a.ino ?? a.index_no}/mp4/${view.version}.m4a`,
+    size: view.meta.size,
+    version: view.version,
+  } };
+}
 
 export async function buildItemDetail(b: ItemBundle, opts?: { userMediaProgress?: unknown | null }) {
   const mediaId = await derivedId(b.item.id, 'media');
@@ -278,6 +294,7 @@ function buildTracks(b: ItemBundle) {
         ctimeMs: a.added_at,
         birthtimeMs: 0,
       },
+      ...mp4Field(b.item.id, a, b.mp4Views),
     };
     cumulative += a.duration_seconds;
     return track;

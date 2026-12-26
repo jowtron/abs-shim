@@ -749,6 +749,11 @@ async function reprobeOggItem(
   if (probe.durationSeconds && Math.abs(probe.durationSeconds - audio.duration_seconds) > 0.5) {
     stmts.push(env.DB.prepare('UPDATE audio_files SET duration_seconds = ? WHERE id = ?').bind(probe.durationSeconds, audio.id));
   }
+  // Re-probing is also how to have a refused MP4 view tried again
+  // (docs/OPUS_MP4.md): without its row the file is new to the cron.
+  stmts.push(env.DB.prepare(
+    'DELETE FROM mp4_views WHERE audio_file_id IN (SELECT id FROM audio_files WHERE library_item_id = ?)',
+  ).bind(itemId));
   await env.DB.batch(stmts);
   let coverRefreshed = false;
   if (probe.cover) {
