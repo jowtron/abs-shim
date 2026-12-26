@@ -1,6 +1,6 @@
 # Opus books served as MP4 to the iPhone app: the design
 
-Status: reviewed 2026-12-26 (see "Review" at the end). The server's half is built (same day, branch `opus-mp4`), the app's is not. Not deployed. Ask Joseph before it goes live.
+Status: reviewed 2026-12-26 (see "Review" at the end). **Live since 2026-12-26** (Joseph's yes; Worker version `7a8634dd`, migration 0041), the app's half in Pholia iOS build 198. The first real book from pCloud (The Lightning Thief, 10 h, 270 MB) was compared with its Ogg through the live server at three places: same sound, 0 ms apart. Not tried yet: a WebDAV book, iOS 18.
 
 Code: `src/lib/opus-mp4.ts` (the index and the range arithmetic), `src/lib/mp4-views.ts` (the cron job and the answers), `src/db/mp4-views.ts` (the row), `scripts/opus-mp4/` (tests, and `local.ts`: a local server with ready books). What turned out different from the reviewed text is corrected in place and listed under "Built" near the end.
 
