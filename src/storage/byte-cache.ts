@@ -33,7 +33,7 @@ const CHUNK_SIZE = 4 * 1024 * 1024;
 
 // Tenant-prefixed so one tenant's cached audio chunks can never be served for
 // another tenant's audio id (defense-in-depth; ids are already unique).
-function chunkKey(tenantId: string, audioId: string, chunkIndex: number): string {
+export function chunkKey(tenantId: string, audioId: string, chunkIndex: number): string {
   return `audio/${tenantId}/${audioId}/${chunkIndex}`;
 }
 

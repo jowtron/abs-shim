@@ -22,6 +22,10 @@ export function isAbsLibrary(lib: { media_type: string }): boolean {
 // For a query on `libraries`: AND this.
 export const ABS_LIBRARY_SQL = `media_type <> '${MUSIC}'`;
 
+// The hidden library that holds LibriVox books nobody added (lib/librivox.ts).
+// Getting it by id works, since its books name it; lists leave it out.
+export const LISTED_LIBRARY_SQL = `${ABS_LIBRARY_SQL} AND provider <> 'librivox'`;
+
 // For a query on `library_folders`: AND this. One primary-key lookup per
 // folder. `table` is the table's name or alias in the query.
 export function absFolderSql(table = 'library_folders'): string {

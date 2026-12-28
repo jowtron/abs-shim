@@ -75,9 +75,9 @@ screens.home = async () => {
   const html = page(`${head('Home', sub)}<div class="cols"><div>
       <div id="needs">${S.needs ? needs(S.needs) : '<div class="skel block" role="status" aria-label="Looking for anything that needs attention"></div>'}</div>
       <h2>Libraries</h2><div id="libs">${libList()}</div>${can.own ? `<div class="acts" data-pad><a class="btn quiet small" href="#/libraries/new">${ic.plus}New library</a></div>` : ''}
-    </div><aside><h2>Listen</h2><div class="card"><p class="muted">Rhapsode is not a player. An app on your phone or computer connects to it.</p>
-      <div class="acts" data-pad><a class="btn wide" href="#/apps">${ic.apps}Connect an app</a></div>
-      <div class="acts" data-pad>${openPholia('Open Pholia', 'quiet small')}${can.music ? openLuciola('quiet small') : ''}</div></div>
+    </div><aside><h2>Listen</h2><div class="card"><p class="muted">Pholia plays your books and podcasts in the browser. Other apps can connect too.</p>
+      <div class="acts" data-pad>${openPholia('Open Pholia, signed in', 'wide')}</div>
+      <div class="acts" data-pad><a class="btn quiet small" href="#/apps">${ic.apps}Connect another app</a>${can.music ? openLuciola('quiet small') : ''}</div></div>
       <h2>People</h2><div class="card flush" id="people">${rowLink('#/people', 'people', 'People', 'Who shares these libraries')}</div>
       ${can.root ? `<h2>This server</h2><div class="card flush" id="server">${rowLink('#/server', 'server', 'This server', 'Requests, accounts and space used')}</div>` : ''}
     </aside></div>`);

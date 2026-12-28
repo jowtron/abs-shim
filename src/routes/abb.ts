@@ -157,6 +157,8 @@ abbRoutes.get('/settings', async (c) => {
     canDelete: isOwner,
     canSubscribe: true,
     canPreview: true,
+    // /api/librivox (docs/LIBRIVOX.md)
+    canLibrivox: true,
     // "Play without ads, I'll wait" (2026-11-08): POST …/analysis/run takes
     // {listen: true}, held copies (src/lib/episode-holds.ts). False on a
     // shim with no wharf-router binding, where the run route answers 503.

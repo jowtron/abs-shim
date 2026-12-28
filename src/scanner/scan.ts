@@ -579,6 +579,7 @@ export async function reprobeItem(env: Env, itemId: string, tenantId: string): P
     'SELECT * FROM audio_files WHERE library_item_id = ? ORDER BY index_no ASC LIMIT 1',
   ).bind(itemId).first<{ id: string; rel_path: string | null; provider_file_id: string | null; filedn_url: string; duration_seconds: number; format: string | null }>();
   if (!audio) throw new Error('No audio file for item');
+  if (folder.provider === 'librivox') throw new Error('This book plays from LibriVox: there is no file here to read again');
 
   const adapter = await getAdapter(env, folder);
   if (audio.format === 'mp3' || /\.mp3$/i.test(audio.rel_path ?? '')) {

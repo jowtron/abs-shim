@@ -482,12 +482,16 @@ export async function buildPersonalizedShelves(args: {
   bundles: ItemBundle[];
   // Caller's progress by item id (books only). Optional so other callers
   // can build shelves without a user.
+  // Started books of no library shown here (LibriVox, not added): on
+  // Continue Listening and nowhere else.
+  guests?: ItemBundle[];
   progress?: Map<string, { row: { progress: number; is_finished: number; hide_from_continue_listening: number; last_update: number }; abs: unknown }>;
 }) {
   const minified = await Promise.all(args.bundles.map((b) => buildItemMinified(b)));
   // Stock ABS embeds `mediaProgress` on shelf entities; Pholia draws its
   // card progress bars from it, strict clients ignore the extra key.
-  for (const m of minified) {
+  const guests = await Promise.all((args.guests ?? []).map((b) => buildItemMinified(b)));
+  for (const m of [...minified, ...guests]) {
     const p = args.progress?.get(m.id);
     if (p) Object.assign(m, { mediaProgress: p.abs });
   }
@@ -495,7 +499,7 @@ export async function buildPersonalizedShelves(args: {
   // Continue listening: started, not finished, not hidden — most recently
   // listened first. Same shelf id/label as stock ABS so clients that key on
   // it slot it in.
-  const byId = new Map(minified.map((m) => [m.id, m]));
+  const byId = new Map([...minified, ...guests].map((m) => [m.id, m]));
   const continueListening = [...(args.progress ?? [])]
     .filter(([id, p]) => byId.has(id) && p.row.progress > 0 && p.row.is_finished !== 1 && p.row.hide_from_continue_listening !== 1)
     .sort((a, b) => b[1].row.last_update - a[1].row.last_update)

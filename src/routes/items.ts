@@ -23,6 +23,7 @@ import { getBookMetadata, getFolderById, getItem, getMp4Target, getStreamingTarg
 import { tryServeMoovRange, warmMoovCache } from '../storage/moov-cache';
 import { tryServeByteRange, warmByteChunk, estimateByteOffsetForTime, CHUNK_SIZE } from '../storage/byte-cache';
 
+import { isLibrivox, librivoxInfo, streamLibrivox, warmLibrivox } from '../lib/librivox';
 import { placeholderImage } from '../lib/placeholder';
 
 export const itemRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
@@ -125,8 +126,13 @@ itemRoutes.get('/:id/cover', async (c) => {
   const audio = bundle.audioFiles[0];
   if (!audio) return c.json({ error: 'No audio file' }, 404);
 
-  let cover;
-  try {
+  let cover: { bytes: Uint8Array; mimeType: string } | null | undefined;
+  if (isLibrivox(bundle.folder)) {
+    const img = await fetch(bundle.metadata?.cover_url ?? '', { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    const type = img?.headers.get('content-type')?.split(';')[0] ?? '';
+    if (!img?.ok || !type.startsWith('image/')) return placeholderImage();
+    cover = { bytes: new Uint8Array(await img.arrayBuffer()), mimeType: type };
+  } else try {
     const probeUrl = await resolveProbeUrl(c.env, bundle.folder, audio);
     const isMp3 = audio.format === 'mp3'
       || audio.mime_type === 'audio/mpeg'
@@ -204,7 +210,10 @@ itemRoutes.get('/:id', async (c) => {
   // unknown keys; clients that don't need it just skip the field).
   const progressRow = await getProgress(c.env, userRow.id, bundle.item.id, null);
   const userMediaProgress = progressRow ? await progressToAbs(c.env, progressRow) : null;
-  return c.json(await buildItemDetail(bundle, { userMediaProgress }));
+  const detail = await buildItemDetail(bundle, { userMediaProgress });
+  if (!isLibrivox(bundle.folder)) return c.json(detail);
+  // A contract with Pholia, whose book page offers "Add to library" from it.
+  return c.json({ ...detail, librivox: { ...await librivoxInfo(c.env, bundle.item.id), canKeep: await canAddBooks(c) } });
 });
 
 // Stream / probe an audio file. ABS clients reference files by either `index`
@@ -236,6 +245,8 @@ itemRoutes.get('/:id/file/:fileId', async (c) => {
   if (target.episode) {
     return finish(await streamEpisode(c.env, c.executionCtx, { ...target, episode: target.episode }, c.req.raw, c.req.query('hold')));
   }
+
+  if (isLibrivox(target.folder)) return finish(await streamLibrivox(c.env, c.executionCtx, target.folder, target.audio, c.req.raw));
 
   // Fast path 1: Range overlaps the cached moov atom region — serve from R2
   // (~50ms) instead of pCloud (~800ms). Specifically targets non-fast-start
@@ -376,7 +387,9 @@ itemRoutes.post('/:id/play', async (c) => {
   // failure mode degrades gracefully to "the corresponding Range pays full
   // pCloud cost on its first request", which is the pre-cache baseline.
   const firstAudio = bundle.audioFiles[0];
-  if (firstAudio) {
+  if (isLibrivox(bundle.folder)) {
+    c.executionCtx.waitUntil(warmLibrivox(c.env, bundle.folder, bundle.audioFiles, resumeAt).catch(() => undefined));
+  } else if (firstAudio) {
     // pCloud filelink: ~300ms saved on every subsequent Range request
     // within the URL's 6h validity window.
     c.executionCtx.waitUntil(

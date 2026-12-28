@@ -26,6 +26,8 @@ import { podcastRoutes, podcastSearchRoutes } from './routes/podcasts';
 import { playlistRoutes } from './routes/playlists';
 import { pushRoutes } from './routes/push';
 import { analysisRoutes } from './routes/analysis';
+import { librivoxRoutes } from './routes/librivox';
+import { isLibrivox, pruneLibrivox, streamLibrivox } from './lib/librivox';
 import { capabilitiesRoutes } from './routes/capabilities';
 import { cleanPushLog } from './lib/push';
 import { runPodcastTick } from './lib/podcasts';
@@ -163,6 +165,7 @@ app.get('/public/session/:id/track/:trackIndex', async (c) => {
   if (!audio) return c.json({ error: 'Track not found' }, 404);
   const folder = await getFolderById(c.env, session.folder_id, session.tenant_id);
   if (!folder) return c.json({ error: 'Folder not found' }, 404);
+  if (isLibrivox(folder)) return streamLibrivox(c.env, c.executionCtx, folder, audio, c.req.raw);
   return streamAudio(c.env, folder, audio, c.req.raw);
 });
 
@@ -543,6 +546,7 @@ app.route('/api/push', pushRoutes);
 app.route('/api/analysis', analysisRoutes);
 app.route('/api/capabilities', capabilitiesRoutes);
 app.route('/api/search', podcastSearchRoutes);
+app.route('/api/librivox', librivoxRoutes);
 app.route('/api/authors', authorRoutes);
 app.route('/api/auth/passkey', passkeyRoutes);
 app.route('/api/admin/abb', abbRoutes);
@@ -930,6 +934,11 @@ export default {
       runMp4Tick(env)
         .then((log) => { for (const line of log) console.log('[mp4] ' + line); })
         .catch((e: Error) => console.error('[mp4] tick failed: ' + e.message)),
+    );
+    ctx.waitUntil(
+      pruneLibrivox(env)
+        .then((log) => { if (log.length) console.log('[librivox] ' + log.join(' | ')); })
+        .catch((e: Error) => console.error('[librivox] prune failed: ' + e.message)),
     );
     // A node that stopped reporting on rclone's pCloud token is as quiet as
     // a revoked one.

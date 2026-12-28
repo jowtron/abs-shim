@@ -1,5 +1,5 @@
 import type { Env } from '../types';
-import { ABS_LIBRARY_SQL, absFolderSql, MUSIC } from '../lib/library-kind';
+import { ABS_LIBRARY_SQL, absFolderSql, LISTED_LIBRARY_SQL, MUSIC } from '../lib/library-kind';
 import { getEpisodeForFile, type EpisodeRow } from './podcasts';
 import { episodeExt, episodeMime } from '../lib/podcast-shapes';
 import { findHoldForFile, type HoldRow } from '../lib/episode-holds';
@@ -120,7 +120,7 @@ export type ChapterRow = {
 
 export async function listLibraries(env: Env, tenantId: string): Promise<LibraryRow[]> {
   const r = await env.DB.prepare(
-    `SELECT * FROM libraries WHERE tenant_id = ? AND ${ABS_LIBRARY_SQL} ORDER BY display_order ASC, created_at ASC`,
+    `SELECT * FROM libraries WHERE tenant_id = ? AND ${LISTED_LIBRARY_SQL} ORDER BY display_order ASC, created_at ASC`,
   ).bind(tenantId).all<LibraryRow>();
   return r.results;
 }

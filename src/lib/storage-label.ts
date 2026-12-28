@@ -34,6 +34,7 @@ export function storageLabel(folder: { provider?: string | null; config_json?: s
     // A podcast library with no storage of its own: episodes stream from
     // their publishers and nothing can be archived (src/lib/podcasts.ts).
     case 'remote': return { provider, name: 'Stream only', detail: '' };
+    case 'librivox': return { provider, name: 'LibriVox', detail: '' };
     default: return { provider, name: provider, detail: '' };
   }
 }

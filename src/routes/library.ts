@@ -24,6 +24,8 @@ import { libraryStats } from '../db/stats';
 import { listViews, resolveLibraryScope, viewAsLibraryRow } from '../db/library-views';
 import { authorJson, ensureAuthorMeta, getAuthorMetasForLibrary, needsLookup } from '../lib/audnexus';
 
+import { startedNotKept } from '../lib/librivox';
+
 export const libraryRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
 libraryRoutes.use('*', requireAuth);
@@ -103,7 +105,8 @@ libraryRoutes.get('/:id/personalized', async (c) => {
   const progressRows = (await listProgressByUser(c.env, c.get('userId'))).filter((p) => !p.episode_id);
   const progress = new Map<string, { row: MediaProgressRow; abs: unknown }>();
   for (const p of progressRows) progress.set(p.library_item_id, { row: p, abs: await progressToAbs(c.env, p) });
-  const shelves = await buildPersonalizedShelves({ libraryId: id, bundles, progress });
+  const guests = scope.view ? [] : await startedNotKept(c.env, tenantId, c.get('userId'), id);
+  const shelves = await buildPersonalizedShelves({ libraryId: id, bundles, progress, guests });
   const t4 = Date.now();
 
   console.log(`[perf] /personalized lib=${scope.id} items=${items.length} | getLibrary=${t1 - t0}ms listItems=${t2 - t1}ms bundles(batched)=${t3 - t2}ms shelves=${t4 - t3}ms total=${t4 - t0}ms`);

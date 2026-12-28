@@ -14,7 +14,7 @@ import {
   getLibrary, getLibraryOfAnyKind, listFolders, getFolderById, getAudioFiles, getItem, getBookMetadata, itemDeleteStatements,
   listMusicLibraries, listMusicFolderRows, getMusicFolderRow, type LibraryFolderRow,
 } from '../db/library';
-import { ABS_LIBRARY_SQL, absFolderSql, isAbsLibrary, MUSIC } from '../lib/library-kind';
+import { ABS_LIBRARY_SQL, LISTED_LIBRARY_SQL, absFolderSql, isAbsLibrary, MUSIC } from '../lib/library-kind';
 import { lastScan, scanFinished, scanStarted, tidyStorageError } from '../lib/last-scan';
 import { tellMusicWorker } from '../lib/music-push';
 import { deleteItemHeldObjects } from '../lib/episode-holds';
@@ -57,6 +57,8 @@ import { createNodeKey, listNodeKeys, revokeNodeKey, NODE_NAME_RE } from '../db/
 // mode switch) stay restricted to the instance owner via requireInstanceOwner.
 // Cross-tenant visibility lives at /ops, not here.
 
+import { librivoxFolderId } from '../lib/librivox';
+
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
 adminRoutes.use('*', requireAuth);
@@ -83,7 +85,7 @@ adminRoutes.get('/storage/status', async (c) => {
   const folders = await c.env.DB.prepare(
     `SELECT lf.*, l.name AS library_name
        FROM library_folders lf
-       JOIN libraries l ON l.id = lf.library_id AND l.${ABS_LIBRARY_SQL}
+       JOIN libraries l ON l.id = lf.library_id AND l.${ABS_LIBRARY_SQL} AND l.provider <> 'librivox'
       WHERE lf.tenant_id = ?
        ORDER BY lf.added_at ASC`,
   ).bind(tenantId).all<FolderWithLibName>();
@@ -253,7 +255,7 @@ adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   // Counted within its own kind: apps are sent display_order, so a music
   // library must not move the number the next book library gets.
   const order = await c.env.DB.prepare(
-    `SELECT COALESCE(MAX(display_order), 0) AS m FROM libraries WHERE tenant_id = ? AND ${mediaType === MUSIC ? `media_type = '${MUSIC}'` : ABS_LIBRARY_SQL}`,
+    `SELECT COALESCE(MAX(display_order), 0) AS m FROM libraries WHERE tenant_id = ? AND ${mediaType === MUSIC ? `media_type = '${MUSIC}'` : LISTED_LIBRARY_SQL}`,
   ).bind(tenantId).first<{ m: number }>();
   const libraryId = 'lib-' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
   const folderId = crypto.randomUUID();
@@ -1428,6 +1430,7 @@ adminRoutes.get('/libraries/:libId/items', async (c) => {
 adminRoutes.get('/libraries/:libId/duplicates', async (c) => {
   const folders = await listFolders(c.env, c.req.param('libId'), c.get('tenantId'));
   const backendOf = new Map(folders.map((f) => [f.id, storageLabelText(f)]));
+  backendOf.set(librivoxFolderId(c.get('tenantId')), 'LibriVox');
   const rows = await c.env.DB.prepare(
     `SELECT li.id, li.rel_path, li.folder_id, bm.title, bm.author_name,
             (SELECT COUNT(*) FROM chapters ch WHERE ch.library_item_id = li.id) AS chapter_count,
@@ -1488,8 +1491,8 @@ adminRoutes.post('/libraries/:libId/reprobe', async (c) => {
   const tenantId = c.get('tenantId');
   const rows = await c.env.DB.prepare(
     `SELECT li.id FROM library_items li
-      WHERE li.library_id = ? AND li.tenant_id = ? AND li.is_missing = 0 ${filter}`,
-  ).bind(libId, tenantId).all<{ id: string }>();
+      WHERE li.library_id = ? AND li.tenant_id = ? AND li.is_missing = 0 AND li.folder_id <> ? ${filter}`,
+  ).bind(libId, tenantId, librivoxFolderId(tenantId)).all<{ id: string }>();
   const ids = rows.results.map((r) => r.id);
 
   let succeeded = 0;
@@ -1575,8 +1578,8 @@ adminRoutes.delete('/items/:itemId', requireTenantOwner, async (c) => {
 // evict and re-probe. Idempotent: existing R2 keys are skipped.
 adminRoutes.post('/covers/warm', async (c) => {
   const rows = await c.env.DB.prepare(
-    'SELECT id FROM library_items WHERE is_missing = 0 AND tenant_id = ?',
-  ).bind(c.get('tenantId')).all<{ id: string }>();
+    'SELECT id FROM library_items WHERE is_missing = 0 AND tenant_id = ? AND folder_id <> ?',
+  ).bind(c.get('tenantId'), librivoxFolderId(c.get('tenantId'))).all<{ id: string }>();
   const ids = (rows.results ?? []).map((r) => r.id);
 
   let warmed = 0, skipped = 0, failed = 0, fromCatalogCount = 0;

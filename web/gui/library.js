@@ -89,7 +89,8 @@ const B = { id: '', items: [], q: '', show: 'all', n: 60, folders: [] };
 const trouble = (b) => (b.is_missing ? ['bad', 'Not found in storage'] : b.chapter_count === 0 ? ['hold', 'No chapters'] : null);
 const found = () => { const q = B.q.trim().toLowerCase(); return B.items.filter((b) => (B.show === 'all' || trouble(b)) && (!q || `${b.title} ${b.author_name} ${b.series_name} ${b.rel_path}`.toLowerCase().includes(q))); };
 const nameOf = (b) => b.title || b.rel_path || 'Untitled';
-const on = (b) => { const f = B.folders.find((x) => x.id === b.folder_id); return f && B.folders.length > 1 ? ` · ${esc(provName(f).replace(' (WebDAV)', ''))}` : ''; };
+const lvx = (b) => String(b.folder_id ?? '').startsWith('lvxf-'); // plays from LibriVox: no file of ours
+const on = (b) => { if (lvx(b)) return ' · LibriVox'; const f = B.folders.find((x) => x.id === b.folder_id); return f && B.folders.length > 1 ? ` · ${esc(provName(f).replace(' (WebDAV)', ''))}` : ''; };
 function bookList() {
   const list = found();
   return `${list.length ? `<div class="card flush">${rows(list.slice(0, B.n).map((b) => { const t = trouble(b); return `<button type="button" class="row" data-act="book" data-v="${esc(b.id)}">${picture(`/api/items/${encodeURIComponent(b.id)}/cover`, nameOf(b), hashOf(b.id))}<span class="w"><b>${esc(nameOf(b))}</b><span>${esc([b.author_name, b.series_name].filter(Boolean).join(' · '))}</span><span class="num">${many(b.chapter_count, 'chapter')} · ${length(b.duration_seconds)}${on(b)}</span>${t ? st(...t) : ''}</span><span class="end">${ic.more}</span></button>`; }))}</div>` : `<div class="card">${empty('search', B.show === 'all' ? 'Nothing matches' : 'No problems', B.show === 'all' ? '' : 'Every book was found in storage and has chapters.')}</div>`}
@@ -111,9 +112,9 @@ const book = (id) => B.items.find((b) => b.id === id);
 acts.book = (el) => {
   const b = book(el.dataset.v), n = b.file_ids.length, t = trouble(b), f = B.folders.find((x) => x.id === b.folder_id);
   sheet(`<h2>${esc(nameOf(b))}</h2><p class="muted">${esc(b.author_name ?? '')}</p>${t ? `<p data-pad>${st(...t)}</p>` : ''}
-    <dl class="facts"><div><dt>Length</dt><dd>${length(b.duration_seconds)}<small>${many(b.chapter_count, 'chapter')}</small></dd></div><div><dt>${n === 1 ? 'File' : 'Files'}</dt><dd>${num(n)}<small>${bytes(b.size_bytes)}</small></dd></div>${f ? `<div><dt>Kept on</dt><dd>${esc(provName(f))}</dd></div>` : ''}</dl><p class="note mono">${esc(b.rel_path)}</p>
-    ${rows([...(n ? [rowButton('download', b.id, 'upload', 'Download', n > 1 ? `Saves all ${num(n)} files, one after another` : 'Saves the file to this device')] : []), rowButton('reread', b.id, 'search', 'Read the file again', 'Chapters, length, title and cover are taken from the file once more'),
-    ...(can.own ? [rowButton('cover', b.id, 'book', 'Find a cover', 'For a book whose file has no picture in it'), rowButton('removebook', b.id, 'trash', 'Remove or delete…', 'Take it off the shelf, or delete its files as well')] : [])])}
+    <dl class="facts"><div><dt>Length</dt><dd>${length(b.duration_seconds)}<small>${many(b.chapter_count, 'chapter')}</small></dd></div><div><dt>${n === 1 ? 'File' : 'Files'}</dt><dd>${num(n)}<small>${bytes(b.size_bytes)}</small></dd></div>${f ? `<div><dt>Kept on</dt><dd>${esc(provName(f))}</dd></div>` : lvx(b) ? '<div><dt>Plays from</dt><dd>LibriVox</dd></div>' : ''}</dl><p class="note mono">${esc(b.rel_path)}</p>
+    ${rows([...(n ? [rowButton('download', b.id, 'upload', 'Download', n > 1 ? `Saves all ${num(n)} files, one after another` : 'Saves the file to this device')] : []), ...(lvx(b) ? [] : [rowButton('reread', b.id, 'search', 'Read the file again', 'Chapters, length, title and cover are taken from the file once more')]),
+    ...(can.own ? [rowButton('cover', b.id, 'book', 'Find a cover', 'For a book whose file has no picture in it'), rowButton('removebook', b.id, 'trash', lvx(b) ? 'Remove…' : 'Remove or delete…', lvx(b) ? 'Take it off the shelf' : 'Take it off the shelf, or delete its files as well')] : [])])}
     <div class="acts"><button type="button" class="btn quiet" data-act="close">Close</button></div>`);
 };
 acts.download = async (el) => {
@@ -144,8 +145,8 @@ acts.cover = async (el) => {
 submits.coverurl = async (form) => { await api(`/api/admin/items/${encodeURIComponent(form.dataset.v)}/cover`, { body: { url: values(form).url.trim() } }); closeSheets(); toast('Cover saved'); await again(); };
 acts.removebook = async (el) => {
   const b = book(el.dataset.v), f = B.folders.find((x) => x.id === b.folder_id), n = b.file_ids.length, mayDelete = f?.provider === 'pcloud_oauth' && f.profileId;
-  const a = await ask(`Remove “${nameOf(b)}”?`, `<label class="check"><input type="radio" name="how" value="shelf" checked><span><b>Take it off the shelf</b><small>The files stay on ${esc(f ? provName(f) : 'the storage')}. The next scan puts the book back. Everyone’s place in it is lost.</small></span></label>
-    ${mayDelete ? `<label class="check"><input type="radio" name="how" value="files"><span><b>Delete its files too</b><small>Deletes ${many(n, 'file')} (${bytes(b.size_bytes)}) from pCloud. This can’t be undone. If anything else is in the folder, the folder stays and Rhapsode says so.</small></span></label>` : `<p class="note">Rhapsode can delete files on pCloud only. To delete these, do it on ${esc(f ? provName(f) : 'the storage')} itself, or the next scan brings the book back.</p>`}`, 'Remove');
+  const a = await ask(`Remove “${nameOf(b)}”?`, `<label class="check"><input type="radio" name="how" value="shelf" checked><span><b>Take it off the shelf</b><small>${lvx(b) ? 'It can be found again in Pholia’s search.' : `The files stay on ${esc(f ? provName(f) : 'the storage')}. The next scan puts the book back.`} Everyone’s place in it is lost.</small></span></label>
+    ${mayDelete ? `<label class="check"><input type="radio" name="how" value="files"><span><b>Delete its files too</b><small>Deletes ${many(n, 'file')} (${bytes(b.size_bytes)}) from pCloud. This can’t be undone. If anything else is in the folder, the folder stays and Rhapsode says so.</small></span></label>` : lvx(b) ? '' : `<p class="note">Rhapsode can delete files on pCloud only. To delete these, do it on ${esc(f ? provName(f) : 'the storage')} itself, or the next scan brings the book back.</p>`}`, 'Remove');
   if (!a) return;
   const files = a.how === 'files';
   const r = await api(`/api/admin/items/${encodeURIComponent(b.id)}${files ? '?deleteFiles=1' : ''}`, { method: 'DELETE' });
