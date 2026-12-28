@@ -35,14 +35,15 @@ binding = "WHARF_ROUTER"
 service = "wharf-router"
 
 # The music Worker, told about locked accounts and password resets
-# (src/lib/music-push.ts). Leave this commented out until that Worker exists:
-# a deploy that names a missing one is refused. Without it music apps notice
-# the same changes within five minutes. The other direction, the music Worker
-# asking this one (src/music-bridge.ts), is configured in its own repository.
-# [[services]]
-# binding = "RHAPSODE_MUSIC"
-# service = "rhapsode-music"
-# entrypoint = "AccountEvents"
+# (src/lib/music-push.ts); online since 2026-12-28. While this is here that
+# Worker can't be deleted, and a deploy is refused if it is missing. Without
+# it music apps notice the same changes within five minutes. The other
+# direction, the music Worker asking this one (src/music-bridge.ts), is
+# configured in its own repository.
+[[services]]
+binding = "RHAPSODE_MUSIC"
+service = "rhapsode-music"
+entrypoint = "AccountEvents"
 
 [[d1_databases]]
 binding = "DB"
