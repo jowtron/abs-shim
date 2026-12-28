@@ -9,7 +9,7 @@ import {
 } from '../lib/password-reset';
 
 // Public "Forgot password?" API, mounted at /api/password-reset. The page is
-// /reset (src/lib/reset-html.ts); the rules are in src/lib/password-reset.ts.
+// /reset (web/gui/gate.js); the rules are in src/lib/password-reset.ts.
 
 export const passwordResetRoutes = new Hono<{ Bindings: Env }>();
 

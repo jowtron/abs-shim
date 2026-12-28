@@ -43,7 +43,7 @@ import { listTenantMembers, removeMember } from '../db/tenants';
 import { createNodeKey, listNodeKeys, revokeNodeKey, NODE_NAME_RE } from '../db/node-keys';
 
 // Mounted at /api/admin from index.ts. The admin UI itself lives at /admin and
-// is served as an inline HTML page (src/lib/admin-html.ts).
+// is static files in web/gui behind a small shell (src/lib/gui-html.ts).
 //
 // Auth model. Every query is tenant-scoped (filters by c.get('tenantId')), so
 // a member only ever sees their own tenant's data. Within the tenant there
