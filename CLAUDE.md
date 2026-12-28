@@ -272,14 +272,14 @@ Rules that keep it working:
 - **A new library route must call `resolveLibraryScope`, not `getLibrary`**, or a view id answers 404 there.
 - Views need no scan changes: new Audible syncs land under `Audible/<account>/` and appear in that account's view by themselves.
 
-## Music libraries (branch `music`, 2026-12-28, not deployed)
+## Music libraries (live since 2026-12-28)
 
 `libraries.media_type = 'music'` belongs to a second Worker (`rhapsode-music`, a Subsonic server in `~/Claude_Code/pholia-music/server`). Rhapsode only holds the storage connection and the accounts.
 
 - **No audiobook app may ever see one.** `src/lib/library-kind.ts` is the only test: `isAbsLibrary(lib)`, `ABS_LIBRARY_SQL`, `absFolderSql(table)`. `listLibraries`, `getLibrary`, `listFolders`, `getFolderById` and `getFolderByIdUnscoped` already leave music out; **new SQL that reads `libraries` or `library_folders` directly must add the condition.** Only the `…OfAnyKind` and `listMusic…` functions see them.
 - `src/music-bridge.ts` (`MusicBridge`) is a named entrypoint, read only, reachable only through a service binding. `getFolderConfig` hands out storage credentials: never put an HTTP route in front of it.
-- `src/lib/music-push.ts` tells the music Worker about a lock, removal, reset or sign-out-everywhere. The binding `RHAPSODE_MUSIC` is optional and commented out in `wrangler.toml`; the call is never awaited, so a missing or silent music Worker can't delay a reset. /admin offers "Music" only when the binding is there.
-- Routes on `rhapsode.jderrick.app/rest/*` and `/music*` will go to the music Worker before this one: don't add routes there.
+- `src/lib/music-push.ts` tells the music Worker about a lock, removal, reset or sign-out-everywhere. The binding `RHAPSODE_MUSIC` is optional in the code; while `wrangler.toml` names it, that Worker can't be deleted. The call is never awaited, so a missing or silent music Worker can't delay a reset. /admin offers "Music" only when the binding is there.
+- Routes on `rhapsode.jderrick.app/rest/*` and `/music*` go to the music Worker before this one: don't add routes there.
 - Test: `npx tsx scripts/music/server.test.ts` compares every GET answer to the byte with the code from before music.
 
 ## Podcasts and push notifications (2026-10-06 onward)
