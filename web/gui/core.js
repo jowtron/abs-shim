@@ -97,7 +97,7 @@ export async function base(maxAge = 0) {
     // An older music Worker sends no Rhapsode id: go by the name then.
     const s = music?.libraries.find((x) => x.id === m.id) ?? music?.libraries.find((x) => x.id === undefined && x.name === m.name);
     list.push({ id: m.id, name: m.name, kind: KIND.music, count: s?.albums ?? 0, songs: s?.tracks ?? 0, missing: 0,
-      folders: m.folders.map((f) => ({ ...f, scan: s?.folders.find((x) => x.id === f.id)?.scan ?? null, known: !!s?.folders.find((x) => x.id === f.id) })) });
+      folders: m.folders.map((f) => { const x = s?.folders.find((y) => y.id === f.id); return { ...f, scan: x?.scan ?? null, known: !!x, direct: x?.direct, directWorks: x?.directWorks }; }) });
   }
   S.libs = list;
 }

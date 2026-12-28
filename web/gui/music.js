@@ -62,7 +62,7 @@ function card(l, f) {
   const s = f.scan, state = folderState(f);
   return `<div class="card"><div class="row wrap" data-bare><span class="ico">${provIcon(f)}</span><span class="w"><b>${esc(provName(f))}</b><span class="mono">${esc(where(f))}</span></span><span class="end">${st(...state)}</span></div>
     ${!s ? `<p class="muted small" data-pad>${f.known ? 'This folder is scanned by a program on the computer that holds it.' : 'The music service looks for new folders by itself, within a minute or so.'}</p>` : isBusy(s) ? working(f) : rested(f)}
-    <div id="test-${esc(f.id)}"></div>${can.own ? `<details class="more"><summary>More</summary>${s && !isBusy(s) ? `<p class="muted small">Reading every file again is only needed when something looks wrong. Stars and playlists stay.</p>` : ''}<div class="acts" data-pad>${s && !isBusy(s) ? `<button type="button" class="btn quiet small" data-act="readall" data-v="${esc(f.id)}">Read every file again</button>` : ''}${storageActs(l, f)}</div></details>` : ''}</div>`;
+    <div id="test-${esc(f.id)}"></div>${can.own ? `<details class="more"><summary>More</summary>${s && !isBusy(s) ? `<p class="muted small">Reading every file again is only needed when something looks wrong. Stars and playlists stay.</p>` : ''}<div class="acts" data-pad>${s && !isBusy(s) ? `<button type="button" class="btn quiet small" data-act="readall" data-v="${esc(f.id)}">Read every file again</button>` : ''}${storageActs(l, f)}</div></details>${second(f)}` : ''}</div>`;
 }
 const cards = (l) => `${S.musicStale ? banner('hold', 'clock', 'This may be out of date.', 'The music service could not ask Rhapsode what is connected. It tries again by itself.') : ''}${S.musicAway ? banner('bad', 'nowifi', 'The music service is not answering.', 'What is connected is listed below; songs and scans can’t be shown right now.') : ''}${l.folders.map((f) => card(l, f)).join('')}`;
 
@@ -96,6 +96,13 @@ export function settings(l) {
   return `<form class="card" data-submit="renamemusic" data-v="${esc(l.id)}">${field('Name', `<input type="text" name="name" maxlength="80" required value="${esc(l.name)}">`, 'Music apps show this name.')}<div class="acts" data-pad><button class="btn">Save</button></div></form>
     <details class="danger-zone"><summary>Remove this library</summary><p class="muted small">The library${l.folders.length ? ` and its ${many(l.folders.length, 'folder')} are` : ' is'} disconnected, and its music leaves every app. No file is deleted from your storage. Stars, ratings and playlists are forgotten after 30 days.</p><div class="acts" data-pad><button type="button" class="btn danger fill" data-act="rmmusic" data-v="${esc(l.id)}">Remove library</button></div></details>`;
 }
+// A second address of the same storage, for devices that reach it by themselves.
+// Only a music Worker that knows of it sends `direct`, and only for WebDAV.
+const second = (f) => (f.direct === undefined ? '' : `<details class="more"><summary>At home or over Tailscale</summary><form data-submit="directaddress" data-v="${esc(f.id)}">${field('Second address of this storage', `<input type="text" inputmode="url" name="address" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://nas.your-tailnet.ts.net" value="${esc(f.direct ?? '')}">`, 'A device that can reach it plays from there. Any other goes on playing through this server. Leave it empty to take it off.')}<div class="acts" data-pad><button class="btn small">Save</button></div></form></details>${f.directWorks === false ? `<p class="muted small">This storage can’t give out addresses for single songs (dufs can), so everything goes on coming through this server.</p>` : ''}`);
+submits.directaddress = async (form) => {
+  await api(`/music/api/sources/${encodeURIComponent(form.dataset.v)}/direct`, { method: 'PUT', body: values(form) });
+  form.closest('details').open = false; toast('Saved'); await again();
+};
 submits.renamemusic = async (form) => {
   await api(`/api/admin/music/libraries/${encodeURIComponent(form.dataset.v)}`, { method: 'PATCH', body: { name: values(form).name.trim() } });
   toast('Saved'); await again();
