@@ -14,7 +14,8 @@ if (PAGE === 'reset') {
 const gate = (body, split) => `<div class="gate${split ? ' split' : ''}">${body}</div>`;
 const user = (label, name, value = '', hint = '', auto = 'username') => field(label, `<input type="text" name="${name}" autocomplete="${auto}" autocapitalize="none" spellcheck="false" required value="${esc(value)}">`, hint);
 const wrong = () => (G.error ? banner('bad', 'alert', G.error) : '');
-const box = TURNSTILE_KEY ? '<div id="turnstile" data-pad></div>' : '';
+// Never the id "turnstile": a browser would then answer window.turnstile with this element, and the script would not be loaded.
+const box = TURNSTILE_KEY ? '<div id="person-check" data-pad></div>' : '';
 
 screens.gate = async () => {
   if (PAGE === 'signup') return signup();
@@ -41,7 +42,7 @@ acts.forgot = () => { const u = document.querySelector('.gate input[name=usernam
 // ── Turnstile, on /signup and /reset only ──
 let widget = null;
 function turnstile() {
-  const el = document.getElementById('turnstile');
+  const el = document.getElementById('person-check');
   if (!el || !TURNSTILE_KEY) return;
   const draw = () => { if (document.contains(el) && window.turnstile) widget = window.turnstile.render(el, { sitekey: TURNSTILE_KEY, theme: document.documentElement.dataset.theme || 'auto' }); };
   if (window.turnstile) { draw(); return; }
