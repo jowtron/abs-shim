@@ -1016,7 +1016,7 @@ adminRoutes.post('/storage/folder/:folderId/upload/save', requireCanAdd, async (
       // Pass through size from pCloud's upload_save response so audio_files
       // gets a real size_bytes on first insert (without this, single-file
       // uploads end up with size=0 in the library).
-      const hints: { sizeBytes?: number } = {};
+      const hints: { sizeBytes?: number; folderId: string } = { folderId: loaded.folder.id };
       if (saved.metadata?.size != null) hints.sizeBytes = saved.metadata.size;
       const result = await addBookByPath(c.env, loaded.folder.library_id, relPath, c.get('tenantId'), hints);
       if (result.itemId) itemId = result.itemId;
@@ -1231,7 +1231,7 @@ adminRoutes.post('/storage/folder/:folderId/fetch-url/finish', requireCanAdd, as
   let alreadyInLibrary = false;
   if (registerAsBook && /\.(m4b|m4a|aac|opus|ogg|webm)$/i.test(relPath)) {
     try {
-      const hints: { sizeBytes?: number } = {};
+      const hints: { sizeBytes?: number; folderId: string } = { folderId: loaded.folder.id };
       if (meta.size != null) hints.sizeBytes = meta.size;
       const result = await addBookByPath(c.env, loaded.folder.library_id, relPath, c.get('tenantId'), hints);
       if (result.itemId) itemId = result.itemId;
