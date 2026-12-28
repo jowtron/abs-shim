@@ -272,6 +272,16 @@ Rules that keep it working:
 - **A new library route must call `resolveLibraryScope`, not `getLibrary`**, or a view id answers 404 there.
 - Views need no scan changes: new Audible syncs land under `Audible/<account>/` and appear in that account's view by themselves.
 
+## Music libraries (branch `music`, 2026-12-28, not deployed)
+
+`libraries.media_type = 'music'` belongs to a second Worker (`rhapsode-music`, a Subsonic server in `~/Claude_Code/pholia-music/server`). Rhapsode only holds the storage connection and the accounts.
+
+- **No audiobook app may ever see one.** `src/lib/library-kind.ts` is the only test: `isAbsLibrary(lib)`, `ABS_LIBRARY_SQL`, `absFolderSql(table)`. `listLibraries`, `getLibrary`, `listFolders`, `getFolderById` and `getFolderByIdUnscoped` already leave music out; **new SQL that reads `libraries` or `library_folders` directly must add the condition.** Only the `…OfAnyKind` and `listMusic…` functions see them.
+- `src/music-bridge.ts` (`MusicBridge`) is a named entrypoint, read only, reachable only through a service binding. `getFolderConfig` hands out storage credentials: never put an HTTP route in front of it.
+- `src/lib/music-push.ts` tells the music Worker about a lock, removal, reset or sign-out-everywhere. The binding `RHAPSODE_MUSIC` is optional and commented out in `wrangler.toml`; the call is never awaited, so a missing or silent music Worker can't delay a reset. /admin offers "Music" only when the binding is there.
+- Routes on `rhapsode.jderrick.app/rest/*` and `/music*` will go to the music Worker before this one: don't add routes there.
+- Test: `npx tsx scripts/music/server.test.ts` compares every GET answer to the byte with the code from before music.
+
 ## Podcasts and push notifications (2026-10-06 onward)
 
 Full notes in `docs/PODCASTS.md` (59k: streaming, archiving, polling, progress, chapters, transcripts, ad insertion, episode analysis, held copies, video episodes, audio hosts, push). **Read its section on whatever you are changing first**: most of it records a bug that was fixed and how. Code: `src/routes/podcasts.ts`, `src/lib/podcasts.ts`, `src/lib/podcast-shapes.ts` (wire shapes), `src/lib/rss.ts`, the bottom of `src/routes/library.ts` (library-level answers), `src/lib/episode-analysis.ts`, `src/lib/episode-holds.ts`, `src/lib/audio-host.ts`, `src/lib/push.ts` + `src/routes/push.ts`.
