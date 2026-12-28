@@ -12,9 +12,10 @@ import {
 import { runScan, addBookByPath, reprobeItem, type ScanReport } from '../scanner/scan';
 import {
   getLibrary, getLibraryOfAnyKind, listFolders, getFolderById, getAudioFiles, getItem, getBookMetadata, itemDeleteStatements,
-  listMusicLibraries, listMusicFolderRows, type LibraryFolderRow,
+  listMusicLibraries, listMusicFolderRows, getMusicFolderRow, type LibraryFolderRow,
 } from '../db/library';
 import { ABS_LIBRARY_SQL, absFolderSql, isAbsLibrary, MUSIC } from '../lib/library-kind';
+import { lastScan, scanFinished, scanStarted, tidyStorageError } from '../lib/last-scan';
 import { tellMusicWorker } from '../lib/music-push';
 import { deleteItemHeldObjects } from '../lib/episode-holds';
 import { resolveLibraryScope, viewFilter, type LibraryViewRow } from '../db/library-views';
@@ -25,7 +26,7 @@ import { backfillAnalysisRuns } from '../db/analysis-runs';
 import { probeM4b } from '../prober/m4b';
 import { probeMp3 } from '../prober/mp3';
 import { resolveProbeUrl } from '../storage/resolve';
-import type { OAuthProfileRow } from '../storage/factory';
+import { getAdapter, type OAuthProfileRow } from '../storage/factory';
 import { loadPcloudFolder, joinPcloudPath } from '../storage/pcloud-folder';
 import { AUDIBLE_ALLOWED_KEY } from '../lib/audible-delivery';
 import { S3Adapter } from '../storage/s3';
@@ -42,7 +43,7 @@ import { listTenantMembers, removeMember } from '../db/tenants';
 import { createNodeKey, listNodeKeys, revokeNodeKey, NODE_NAME_RE } from '../db/node-keys';
 
 // Mounted at /api/admin from index.ts. The admin UI itself lives at /admin and
-// is served as an inline HTML page (src/lib/admin-html.ts).
+// is static files in web/gui behind a small shell (src/lib/gui-html.ts).
 //
 // Auth model. Every query is tenant-scoped (filters by c.get('tenantId')), so
 // a member only ever sees their own tenant's data. Within the tenant there
@@ -214,13 +215,12 @@ async function musicStatus(env: Env, tenantId: string) {
 // Owner-only. Until podcasts (2026-10-06) libraries were only ever made by
 // seed SQL. Body: {name, mediaType: 'book'|'podcast', storage}, where storage
 // is {profileId, rootPath} to put the library on a connected pCloud account,
-// or 'none' for a podcast library that only streams from the publishers.
-// /admin lists libraries by their folders, so one is always created with it.
+// or 'none' for a podcast library that only streams from the publishers, and
+// for a book library whose S3 or WebDAV storage is attached right after.
 //
 // mediaType 'music' makes a library for the music Worker (src/music-bridge.ts),
 // which no audiobook app is ever shown (src/lib/library-kind.ts). Its storage
-// may be 'none' too, and then no folder is made: S3 and WebDAV are attached
-// afterwards, and /admin's Music card lists it with or without one.
+// may be 'none' too. For both, 'none' makes no folder.
 adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
   const tenantId = c.get('tenantId');
@@ -231,11 +231,10 @@ adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   let provider: string;
   let config: string;
   let profileId: string | null = null;
-  if (storage === 'none' && mediaType === MUSIC) {
+  if (storage === 'none' && mediaType !== 'podcast') {
     provider = '';
     config = '';
   } else if (storage === 'none') {
-    if (mediaType !== 'podcast') return c.json({ error: 'A book library needs storage' }, 400);
     provider = 'remote';
     config = '{}';
   } else if (storage && typeof storage === 'object' && typeof (storage as Record<string, unknown>)['profileId'] === 'string') {
@@ -275,6 +274,20 @@ adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   ).bind(folderId, libraryId, tenantId, now, provider, config, profileId));
   await c.env.DB.batch(stmts);
   return c.json({ libraryId, folderId });
+});
+
+// Give a music library another name. Music only, as below: book and podcast
+// libraries are sent to audiobook apps, some of which keep the name.
+adminRoutes.patch('/music/libraries/:id', requireTenantOwner, async (c) => {
+  const tenantId = c.get('tenantId');
+  const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+  const name = String(body['name'] ?? '').trim().slice(0, 80);
+  if (!name) return c.json({ error: 'name required' }, 400);
+  const lib = await getLibraryOfAnyKind(c.env, c.req.param('id'), tenantId);
+  if (!lib || isAbsLibrary(lib)) return c.json({ error: 'Music library not found' }, 404);
+  await c.env.DB.prepare(`UPDATE libraries SET name = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND media_type = '${MUSIC}'`)
+    .bind(name, Date.now(), lib.id, tenantId).run();
+  return c.json({ id: lib.id, name });
 });
 
 // Take a music library away again, with its storage connections. Music only:
@@ -479,6 +492,29 @@ adminRoutes.post('/storage/browse', requireTenantOwner, async (c) => {
   return c.json({ path, dirs, audioFiles, files: entries.filter((e) => !e.isDir).length });
 });
 
+// Is a storage connection that is already attached still answering? Lists its
+// top folder with the saved credentials, which stay here: the answer is
+// yes with a time and what is there, or no with the storage's own reason.
+// Any kind of library, music included. Owner-only, like attaching.
+adminRoutes.post('/storage/folder/:id/test', requireTenantOwner, async (c) => {
+  const id = c.req.param('id'), tenantId = c.get('tenantId');
+  const folder = await getFolderById(c.env, id, tenantId) ?? await getMusicFolderRow(c.env, id, tenantId);
+  if (!folder) return c.json({ error: 'Folder not found' }, 404);
+  if (folder.provider === 'remote') return c.json({ error: 'This library has no storage to test' }, 400);
+  if (folder.provider === 'public_url') return c.json({ error: 'A public link cannot be listed, so there is nothing to test' }, 400);
+  const started = Date.now();
+  try {
+    const adapter = await getAdapter(c.env, folder as unknown as Parameters<typeof getAdapter>[1], c.req.url);
+    const slow = new Promise<never>((_, no) => setTimeout(() => no(new Error('No answer within 20 seconds')), 20_000));
+    const entries = await Promise.race([adapter instanceof S3Adapter ? adapter.listDirectory('') : adapter.listFolder(''), slow]);
+    return c.json({ ok: true, ms: Date.now() - started, dirs: entries.filter((e) => e.isDir).length, files: entries.filter((e) => !e.isDir).length });
+  } catch (e) {
+    const error = tidyStorageError((e as Error).message);
+    const status = /\bHTTP (\d{3})\b/.exec(error)?.[1];
+    return c.json({ ok: false, ms: Date.now() - started, error, status: status ? Number(status) : null });
+  }
+});
+
 // ─── Tenant members & invites (the "household / family" sharing model) ────────
 //
 // Members of one tenant share the same libraries but keep their own progress,
@@ -640,6 +676,20 @@ adminRoutes.post('/storage/folder/pcloud', requireTenantOwner, async (c) => {
   if (!profile) return c.json({ error: 'Profile not found' }, 404);
 
   const config = JSON.stringify({ rootPath });
+  // `folderId`: point this one connection somewhere else, for instance at a
+  // newly signed-in account after the old one was disconnected. Its books
+  // keep their rows, so everyone's place stays.
+  if (typeof body['folderId'] === 'string') {
+    const done = await c.env.DB.prepare(
+      `UPDATE library_folders SET config_json = ?, profile_id = ? WHERE id = ? AND library_id = ? AND tenant_id = ? AND provider = 'pcloud_oauth'`,
+    ).bind(config, profileId, body['folderId'], libraryId, tenantId).run();
+    return done.meta.changes ? c.json({ folderId: body['folderId'] }) : c.json({ error: 'Folder not found' }, 404);
+  }
+  // `add`: one more place for a book library to read from. Without it the
+  // library's first connection is re-pointed (below), whatever kind it is.
+  if (body['add'] === true && lib.media_type === 'book') {
+    return upsertFolderProvider(c.env, libraryId, tenantId, 'pcloud_oauth', config, profileId);
+  }
   // A music library may read several pCloud folders, so attaching adds one;
   // it never re-points the first.
   if (!isAbsLibrary(lib)) {
@@ -828,12 +878,25 @@ adminRoutes.post('/libraries/:id/scan', async (c) => {
     return c.json({ libraryId: scope.library.id, added, skipped: 0, errors, folders: [], durationMs: 0, feedsChecked: due.results.length });
   }
   let report: ScanReport;
+  const startedAt = Date.now();
+  await scanStarted(c.env, scope.library.id, tenantId, startedAt);
   try {
     report = await runScan(c.env, scope.library.id, tenantId);
+    await scanFinished(c.env, scope.library.id, startedAt, report);
   } catch (e) {
+    await scanFinished(c.env, scope.library.id, startedAt, null, (e as Error).message);
     return c.json({ error: 'Scan failed', detail: (e as Error).message }, 502);
   }
   return c.json(report);
+});
+
+// The last scan of a book library, whoever ran it: the page that asked for a
+// scan is the only one the report goes to, and it is gone once that page is.
+// Any member, like the scan itself.
+adminRoutes.get('/libraries/:id/last-scan', async (c) => {
+  const scope = await resolveLibraryScope(c.env, c.req.param('id'), c.get('tenantId'));
+  if (!scope) return c.json({ error: 'Library not found' }, 404);
+  return c.json({ scan: await lastScan(c.env, scope.library.id) });
 });
 
 // Add one book by relative path, bypassing the folder-listing scanner. Works
@@ -953,7 +1016,7 @@ adminRoutes.post('/storage/folder/:folderId/upload/save', requireCanAdd, async (
       // Pass through size from pCloud's upload_save response so audio_files
       // gets a real size_bytes on first insert (without this, single-file
       // uploads end up with size=0 in the library).
-      const hints: { sizeBytes?: number } = {};
+      const hints: { sizeBytes?: number; folderId: string } = { folderId: loaded.folder.id };
       if (saved.metadata?.size != null) hints.sizeBytes = saved.metadata.size;
       const result = await addBookByPath(c.env, loaded.folder.library_id, relPath, c.get('tenantId'), hints);
       if (result.itemId) itemId = result.itemId;
@@ -1168,7 +1231,7 @@ adminRoutes.post('/storage/folder/:folderId/fetch-url/finish', requireCanAdd, as
   let alreadyInLibrary = false;
   if (registerAsBook && /\.(m4b|m4a|aac|opus|ogg|webm)$/i.test(relPath)) {
     try {
-      const hints: { sizeBytes?: number } = {};
+      const hints: { sizeBytes?: number; folderId: string } = { folderId: loaded.folder.id };
       if (meta.size != null) hints.sizeBytes = meta.size;
       const result = await addBookByPath(c.env, loaded.folder.library_id, relPath, c.get('tenantId'), hints);
       if (result.itemId) itemId = result.itemId;
@@ -1345,8 +1408,13 @@ adminRoutes.get('/libraries/:libId/items', async (c) => {
     size_bytes: number;
     file_ids: string | null;
   }>();
+  // Which storage each book is on, only when asked (?storage=1).
+  const on = c.req.query('storage') === '1'
+    ? new Map((await c.env.DB.prepare('SELECT id, folder_id FROM library_items WHERE library_id = ? AND tenant_id = ?')
+      .bind(c.req.param('libId'), c.get('tenantId')).all<{ id: string; folder_id: string }>()).results.map((r) => [r.id, r.folder_id]))
+    : null;
   return c.json({
-    items: rows.results.map((r) => ({ ...r, file_ids: r.file_ids ? JSON.parse(r.file_ids) as string[] : [] })),
+    items: rows.results.map((r) => ({ ...r, file_ids: r.file_ids ? JSON.parse(r.file_ids) as string[] : [], ...(on ? { folder_id: on.get(r.id) } : {}) })),
   });
 });
 

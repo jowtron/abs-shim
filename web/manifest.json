@@ -1,12 +1,12 @@
 {
   "name": "Rhapsode",
   "short_name": "Rhapsode",
-  "description": "Manage storage, libraries and members for your Rhapsode audiobook server.",
+  "description": "Libraries, storage and people of your Rhapsode server.",
   "start_url": "/account",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0f0f10",
-  "theme_color": "#0f0f10",
+  "background_color": "#0D0F13",
+  "theme_color": "#0D0F13",
   "icons": [
     { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
     { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },

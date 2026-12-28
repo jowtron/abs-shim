@@ -1,0 +1,47 @@
+/* Rhapsode tokens. The room is Lamplight's (Pholia, Luciola): same neutrals, radii and manners.
+   Rhapsode's own: the gold of its icon as the one light, a serif for names and titles, and the stitch (a dashed thread) for work in progress. */
+:root {
+  --bg: #0D0F13; --card: #171A20; --raised: #22262E; --nav: #090B0E;
+  --text: #F2EDE3; --muted: #ACA698; --faint: #918C81;
+  --accent: #E6B866; --accentFill: #DDAA4F; --onAccent: #1B1306;
+  --border: rgba(255,255,255,.10); --borderStrong: rgba(255,255,255,.24);
+  --ok: #84D3A9; --hold: #F2A97E; --danger: #FF8A93; --dangerFill: #C8323F; --onDanger: #FFFFFF;
+  --okBg: rgba(132,211,169,.12); --holdBg: rgba(242,169,126,.12); --dangerBg: rgba(255,138,147,.12); --accentBg: rgba(230,184,102,.13);
+  --shadow: 0 18px 50px rgba(0,0,0,.55);
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Names and titles. To undo the serif everywhere, set this to var(--sans). */
+  --serif: ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --r: 16px; --r-s: 11px;
+  color-scheme: dark;
+}
+/* Light: by the device, unless the person chose dark (theme.js sets data-theme); and by choice. Keep the two blocks the same. */
+@media (prefers-color-scheme: light) { :root:not([data-theme=dark]) {
+  --bg: #F4F0E9; --card: #FDFBF7; --raised: #EAE4D9; --nav: #EBE6DD;
+  --text: #1D1B18; --muted: #5B564D; --faint: #6A655B;
+  --accent: #7A4E05; --accentFill: #8A5A0C; --onAccent: #FFFFFF;
+  --border: rgba(50,36,10,.14); --borderStrong: rgba(50,36,10,.34);
+  --ok: #17603D; --hold: #9A4410; --danger: #AE1F2D; --dangerFill: #AE1F2D; --onDanger: #FFFFFF;
+  --okBg: rgba(23,96,61,.09); --holdBg: rgba(154,68,16,.09); --dangerBg: rgba(174,31,45,.08); --accentBg: rgba(138,90,12,.10);
+  --shadow: 0 14px 40px rgba(60,40,10,.18);
+  color-scheme: light;
+} }
+:root[data-theme=light] {
+  --bg: #F4F0E9; --card: #FDFBF7; --raised: #EAE4D9; --nav: #EBE6DD;
+  --text: #1D1B18; --muted: #5B564D; --faint: #6A655B;
+  --accent: #7A4E05; --accentFill: #8A5A0C; --onAccent: #FFFFFF;
+  --border: rgba(50,36,10,.14); --borderStrong: rgba(50,36,10,.34);
+  --ok: #17603D; --hold: #9A4410; --danger: #AE1F2D; --dangerFill: #AE1F2D; --onDanger: #FFFFFF;
+  --okBg: rgba(23,96,61,.09); --holdBg: rgba(154,68,16,.09); --dangerBg: rgba(174,31,45,.08); --accentBg: rgba(138,90,12,.10);
+  --shadow: 0 14px 40px rgba(60,40,10,.18);
+  color-scheme: light;
+}
+* { box-sizing: border-box; margin: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 16px; line-height: 1.45; -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.num { font-variant-numeric: tabular-nums; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

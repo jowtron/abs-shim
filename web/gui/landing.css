@@ -1,0 +1,36 @@
+/* Rhapsode's landing page. Same tokens as the app; follows the device's light or dark. One file, no fonts, no script needed. */
+body { line-height: 1.55; }
+.ld { max-width: 1080px; margin: 0 auto; padding: 14px clamp(16px, 5vw, 48px) 56px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }
+.wordmark { display: inline-flex; align-items: center; gap: 10px; font-family: var(--serif); font-size: 1.3rem; color: var(--text); text-decoration: none; } .wordmark img { width: 32px; height: 32px; border-radius: 23%; }
+.top nav { display: flex; gap: 4px; } .top nav a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 12px; color: var(--text); font-weight: 620; text-decoration: none; border-radius: 12px; } .top nav a:hover { background: var(--card); }
+.hero { padding: clamp(28px, 7vw, 72px) 0 8px; display: grid; gap: 18px; }
+.name { display: flex; align-items: center; gap: clamp(14px, 3vw, 26px); flex-wrap: wrap; } .name img { width: clamp(72px, 14vw, 120px); height: auto; border-radius: 23%; box-shadow: var(--shadow); }
+h1 { font-family: var(--serif); font-weight: 500; font-size: clamp(3.2rem, 12vw, 6.5rem); line-height: .95; letter-spacing: -.015em; }
+.etym { color: var(--muted); font-size: .95rem; } .etym span { font-family: var(--serif); font-size: 1.15rem; color: var(--text); }
+.lede { font-size: clamp(1.2rem, 2.8vw, 1.5rem); line-height: 1.4; max-width: 30em; text-wrap: pretty; }
+.cta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 24px; border-radius: 16px; background: var(--accentFill); color: var(--onAccent); font-weight: 700; text-decoration: none; font-size: 1.03rem; } .btn.quiet { background: var(--card); color: var(--text); border: 1px solid var(--borderStrong); font-weight: 640; }
+.small { color: var(--muted); font-size: .93rem; }
+h2 { font-family: var(--serif); font-weight: 500; font-size: clamp(1.7rem, 4.4vw, 2.3rem); line-height: 1.15; margin: clamp(48px, 9vw, 84px) 0 8px; text-wrap: balance; }
+h3 { font-size: 1.08rem; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.intro { color: var(--muted); max-width: 40em; font-size: 1.05rem; margin-bottom: 20px; }
+/* The picture: storage, stitched to apps. */
+.loom { margin-top: clamp(28px, 6vw, 52px); display: grid; gap: 0; background: var(--card); border: 1px solid var(--border); border-radius: 22px; padding: clamp(16px, 3vw, 28px); }
+.loom .side { display: grid; gap: 8px; } .loom small { color: var(--muted); font-size: .76rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+.pill { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 14px; border-radius: 14px; background: var(--raised); font-weight: 640; } .pill span { color: var(--muted); font-weight: 400; font-size: .9rem; } .pill svg { width: 22px; height: 22px; flex: none; color: var(--muted); }
+.loom .mid { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px 0; position: relative; font-family: var(--serif); font-size: 1.3rem; } .loom .mid img { width: 52px; height: 52px; border-radius: 23%; position: relative; }
+.loom .mid::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 2px dashed var(--accent); opacity: .7; } .loom .mid b { font-weight: 500; background: var(--card); position: relative; padding: 2px 8px; margin-left: -8px; } .loom .mid img { box-shadow: 0 0 0 6px var(--card); }
+@media (min-width: 820px) { .loom { grid-template-columns: minmax(0, 1fr) 260px minmax(0, 1fr); align-items: center; } .loom .mid { flex-direction: column; padding: 0 20px; } .loom .mid::before { left: 0; right: 0; top: 26px; bottom: auto; border-left: 0; border-top: 2px dashed var(--accent); } .loom .mid b { margin: 0; } }
+.three { display: grid; gap: 12px; } @media (min-width: 820px) { .three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .two .card + .card { margin-top: 0; } }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 20px; } @media (max-width: 819px) { .two .card + .card { margin-top: 12px; } }
+.card ul { list-style: none; padding: 0; margin-top: 10px; } .card li { padding: 9px 0; border-top: 1px solid var(--border); color: var(--muted); } .card li b { color: var(--text); font-weight: 620; } .card p { color: var(--muted); margin-top: 8px; }
+.card h3 svg { width: 22px; height: 22px; color: var(--accent); }
+.tag { display: inline-flex; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--borderStrong); font-size: .76rem; font-weight: 700; color: var(--accent); }
+table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 12px 10px; border-top: 1px solid var(--border); vertical-align: top; } thead th { border-top: 0; color: var(--muted); font-size: .8rem; font-weight: 650; } tbody th { font-weight: 650; } td { color: var(--muted); } .tw { overflow-x: auto; }
+ol.how { list-style: none; padding: 0; counter-reset: h; display: grid; gap: 12px; } ol.how li { counter-increment: h; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; } ol.how li::before { content: counter(h); width: 36px; height: 36px; border-radius: 50%; background: var(--raised); display: flex; align-items: center; justify-content: center; font-weight: 700; } ol.how b { display: block; } ol.how span { color: var(--muted); }
+footer { margin-top: clamp(48px, 9vw, 84px); padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; } footer nav { display: flex; flex-wrap: wrap; gap: 4px 18px; } footer a { color: var(--muted); min-height: 44px; display: inline-flex; align-items: center; }
+[data-pad] { margin-top: 10px; } [data-pad2] { margin-top: 22px; }
+
+.pill { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; row-gap: 0; } .pill span { grid-column: 2; }
+@media (max-width: 699px) { thead { display: none; } tr, tbody th, td { display: block; } tbody th { padding-bottom: 4px; } tbody tr:first-child th { border-top: 0; } td { border-top: 0; padding: 4px 10px; } td::before { content: attr(data-l) ': '; color: var(--text); font-weight: 620; } tr { padding-bottom: 10px; } }

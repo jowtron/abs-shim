@@ -13,9 +13,12 @@
 // 5. The bridge, through a real service binding.
 // 6. A lock or a password reset with a music Worker that is absent, broken or
 //    silent.
+// 7. The page's own routes: its shell and headers, testing saved storage,
+//    renaming, the kept scan report, by role and household.
 // Everything is made up and local, in a temporary folder deleted at the end.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { derivedId } from '../../src/lib/ids';
@@ -25,7 +28,7 @@ import { DAV, freePorts, Rhapsode, Storage } from '../opus-mp4/harness';
 const HERE = path.dirname(new URL(import.meta.url).pathname), ROOT = path.resolve(HERE, '../..');
 const BEFORE = '9008701'; // the last commit without any of this
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rhapsode-music-'));
-const [port, storagePort, musicPort] = await freePorts(3, 13_560) as [number, number, number];
+const [port, storagePort, musicPort, listPort] = await freePorts(4, 13_560) as [number, number, number, number];
 fs.mkdirSync(path.join(dir, 'media'));
 const storage = new Storage(path.join(dir, 'media'), storagePort), musicStorage = new Storage(path.join(dir, 'media'), musicPort);
 const S = `http://127.0.0.1:${storagePort}`, M = `http://127.0.0.1:${musicPort}`;
@@ -108,7 +111,7 @@ async function seed(s: Rhapsode): Promise<void> {
 const libs = ['books', 'pods', 'view-1', 'cybooks', 'nonesuch'];
 const author = await derivedId('books', 'author', 'Ann Author'), series = await derivedId('books', 'series', 'Things');
 const PATHS: string[] = [
-  '/', '/status', '/ping', '/healthcheck', '/audiobookshelf', '/audiobookshelf/library/books', '/signup', '/signup/', '/reset', '/reset/',
+  '/status', '/ping', '/healthcheck', '/audiobookshelf/library/books',
   '/api/me', '/api/me/account', '/api/me/progress/b1', '/api/me/progress/show/ep1', '/api/me/listening-stats', '/api/me/stats/year/2023', '/api/me/item/listening-sessions/b1', '/api/me/listening-sessions',
   '/api/tags', '/api/tasks', '/api/stats/year/2023', '/api/notifications', '/api/capabilities', '/api/no-such-route', '/api/auth/passkey/list', '/api/push/status', '/api/analysis/runs', '/api/analysis/hosts?libraryId=pods',
   '/api/libraries', '/api/playlists', '/api/playlists/pl', `/api/authors/${author}`, `/api/authors/${author}?include=items,series`, `/api/authors/${author}/image`, `/api/series/${series}`,
@@ -122,7 +125,8 @@ const PATHS: string[] = [
   '/public/proxy/f-dav/x.m4b?exp=1&sig=x', '/public/session/nope/track/1', '/public/session/nope/track/1/mp4/x.m4a', '/public/abb-cover/x.jpg', '/ops', '/api/ops/stats', '/rest/ping', '/music/admin',
 ];
 const NOT_ASKED: Record<string, string> = {
-  '/admin': 'the page itself, changed on purpose', '/admin/': 'as /admin', '/account': 'as /admin', '/account/': 'as /admin', '/ops/': 'as /ops',
+  '/admin': 'the page itself, changed on purpose', '/admin/': 'as /admin', '/account': 'as /admin', '/account/': 'as /admin', '/signup': 'as /admin', '/signup/': 'as /admin', '/reset': 'as /admin', '/reset/': 'as /admin',
+  '/': 'the landing page, changed on purpose', '/api/admin/libraries/:id/last-scan': 'new, see 7', '/ops/': 'as /ops',
   '/socket.io/*': 'a stub that reads no table', '/api/search/podcast': "asks Apple's directory", '/api/podcasts/:id/checknew': 'fetches a feed; reads one show',
   '/api/admin/storage/pcloud/start': 'makes a random state; reads no library', '/api/admin/storage/pcloud/callback': 'asks pCloud', '/api/admin/abb/search': 'asks AudioBookBay', '/api/admin/abb/details': 'asks AudioBookBay',
   '/api/admin/abb/torrents': 'asks the torrent service', '/api/admin/abb/torrents/:id': 'asks the torrent service', '/api/admin/abb/catalog/covers/pending': "a node's work list, no library in it",
@@ -194,6 +198,7 @@ try {
     await strangers(s);
     await cron(s);
     await admin(s);
+    await page(s);
     await bridge(s);
     await accountChanges(s);
     check('nothing was asked of the outside world', (await s.json<string[]>('/__test/refused')).filter((h) => h !== '127.0.0.1').length === 0, JSON.stringify(await s.json('/__test/refused')));
@@ -302,6 +307,79 @@ async function admin(s: Rhapsode): Promise<void> {
   check('4 a second pCloud folder is added, not swapped for the first', folderId !== music.fPc && (await s.sql('SELECT id FROM library_folders WHERE library_id = ?', music.pc)).length === 2);
   check('4 storage and an empty library are removed again', await code('ada', 'DELETE', `/api/admin/storage/folder/${folderId}`) === 200 && await code('ada', 'DELETE', `/api/admin/music/libraries/${music.empty}`) === 204
     && (await s.sql('SELECT id FROM libraries WHERE id = ?', music.empty)).length === 0);
+}
+
+// ── 7 ──
+async function page(s: Rhapsode): Promise<void> {
+  const get = async (p: string) => { const r = await fetch(s.base + p, { redirect: 'manual' }); return { r, csp: r.headers.get('content-security-policy') ?? '', text: await r.text() }; };
+  for (const p of ['/admin', '/admin/', '/account', '/signup', '/reset']) {
+    const { r, csp, text } = await get(p);
+    const script = /script-src ([^;]*)/.exec(csp)?.[1] ?? '';
+    check(`7 ${p} is the page, with a strict policy`, r.status === 200 && text.includes('/gui/main.js') && script.startsWith("'self'") && !/unsafe|\*/.test(csp) && csp.includes("frame-ancestors 'none'")
+      && script.includes('challenges.cloudflare.com') === (p === '/signup' || p === '/reset') && !/<script(?![^>]*src=)/.test(text) && !/ style=| on\w+=/.test(text), csp);
+  }
+  const shell = await get('/admin'), files = [...shell.text.matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1]!).filter((f) => f.startsWith('/gui/'));
+  const bad: string[] = [];
+  for (const f of new Set(files)) { const { r, text } = await get(f); if (r.status !== 200 || !text.length || !/javascript|css/.test(r.headers.get('content-type') ?? '')) bad.push(f); }
+  check(`7 its ${new Set(files).size} files are all served`, files.length > 15 && !bad.length, bad.join(' '));
+  check('7 every module file is named in the shell', fs.readdirSync(path.join(ROOT, 'web/gui')).filter((f) => f.endsWith('.js')).every((f) => files.includes('/gui/' + f)));
+  const land = await get('/'), words = /audiobookbay|\babb\b|debrid|torbox|torrent|magnet/i;
+  check('7 the landing page: strict policy, the card’s data, nothing about where books come from', land.csp.includes("default-src 'none'") && !/script-src/.test(land.csp) && /portfolio:category" content="product"/.test(land.text) && /og:image/.test(land.text) && !words.test(land.text));
+  check('7 nor in what the server says it can do', !words.test((await ask(s, '/api/capabilities', 'ada')).body));
+
+  // Storage that lists: one folder that answers, one that refuses the way S3 does, one that never answers fully.
+  const lists = http.createServer((q, a) => {
+    if (q.url!.startsWith('/bucket')) return void a.writeHead(403).end('<Error><Code>SignatureDoesNotMatch</Code><Message>It does not match</Message><AWSAccessKeyId>made-up-key-id</AWSAccessKeyId><StringToSign>made-up-signing</StringToSign></Error>');
+    if (q.headers.authorization !== 'Basic ' + Buffer.from('u:made-up-word').toString('base64')) return void a.writeHead(401).end();
+    if (q.headers.depth === 'infinity') return void a.writeHead(403).end('<propfind-finite-depth/>');
+    const row = (href: string, dir: boolean) => `<D:response><D:href>${href}</D:href><D:propstat><D:prop><D:resourcetype>${dir ? '<D:collection xmlns:D="DAV:"/>' : ''}</D:resourcetype></D:prop></D:propstat></D:response>`;
+    a.writeHead(207).end(`<D:multistatus xmlns:D="DAV:">${row('/d/', true)}${q.url === '/d/' ? row('/d/A%20folder/', true) + row('/d/notes.txt', false) : ''}</D:multistatus>`);
+  });
+  await new Promise<void>((ok) => lists.listen(listPort, '127.0.0.1', ok));
+  const L = `http://127.0.0.1:${listPort}`;
+  const call = async (who: Who | null, method: string, p: string, body?: unknown) => { const x = await ask(s, p, who, jsonInit(method, body)); return { status: x.status, text: x.body, json: (() => { try { return JSON.parse(x.body); } catch { return null; } })() }; };
+  try {
+    const make = await call('ada', 'POST', '/api/admin/libraries', { name: 'Fresh', mediaType: 'book', storage: 'none' }), lib = make.json.libraryId;
+    check('7 a book library may be made first and connected after', make.status < 300 && !!lib && (await s.sql('SELECT id FROM library_folders WHERE library_id = ?', lib)).length === 0, make.text);
+    const dav = await call('ada', 'POST', '/api/admin/storage/folder/webdav', { libraryId: lib, baseUrl: L + '/d/', username: 'u', password: 'made-up-word', rootPath: '' });
+    const s3 = await call('ada', 'POST', '/api/admin/storage/folder/s3', { libraryId: lib, endpoint: L, bucket: 'bucket', region: 'auto', prefix: '', accessKeyId: 'made-up-key-id', secretAccessKey: 'made-up-secret' });
+    const test = (who: Who | null, f: string) => call(who, 'POST', `/api/admin/storage/folder/${f}/test`);
+    const good = await test('ada', dav.json.folderId), no = await test('ada', s3.json.folderId);
+    check('7 saved storage that answers: how fast, and what is there', good.status === 200 && good.json.ok === true && good.json.dirs === 1 && good.json.files === 1 && good.json.ms >= 0, good.text);
+    check('7 one that refuses: its reason and status, no key and no signature', no.status === 200 && no.json.ok === false && no.json.status === 403 && /SignatureDoesNotMatch/.test(no.json.error) && !/made-up/.test(no.text), no.text);
+    check('7 only the owner of that household may ask', [(await test('ben', dav.json.folderId)).status, (await test('cy', dav.json.folderId)).status, (await test(null, dav.json.folderId)).status, (await test('ada', music.fCy)).status].join() === '403,404,401,404');
+    const m = await test('ada', music.fDav);
+    check('7 music storage can be tested too', m.status === 200 && m.json.ok === false && !/m-secret|m-key/.test(m.text), m.text);
+    check('7 a library with no storage says so', (await test('ada', 'f-pod')).status === 400);
+
+    const last = (who: Who | null, l: string) => call(who, 'GET', `/api/admin/libraries/${l}/last-scan`);
+    check('7 no scan yet', (await last('ada', lib)).text === '{"scan":null}');
+    const scan = await call('ben', 'POST', `/api/admin/libraries/${lib}/scan`), kept = await last('ben', lib);
+    check('7 a member scans, and the report is kept', scan.status === 200 && kept.json.scan.running === false && kept.json.scan.finishedAt >= kept.json.scan.startedAt && kept.json.scan.report.folders.length === 2 && kept.json.scan.report.errorCount >= 1, kept.text);
+    check('7 with nothing secret in it', !/made-up/.test(kept.text), kept.text);
+    check('7 for this household only, and never for music', [(await last('cy', lib)).status, (await last(null, lib)).status, (await last('ada', music.dav)).status, (await last('ada', 'nonesuch')).status].join() === '404,401,404,404');
+    await s.sql('UPDATE library_scans SET finished_at = NULL, started_at = ? WHERE library_id = ?', Date.now() - 1000, lib);
+    const on = await last('ada', lib);
+    await s.sql('UPDATE library_scans SET started_at = ? WHERE library_id = ?', Date.now() - 3_600_000, lib);
+    check('7 one that is running, and one that was cut off', on.json.scan.running === true && (await last('ada', lib)).json.scan.running === false);
+
+    const name = (who: Who | null, l: string, n: unknown) => call(who, 'PATCH', `/api/admin/music/libraries/${l}`, { name: n });
+    check('7 renaming music: the owner', (await name('ada', music.dav, '  Hidden Music <b>II</b> ')).json?.name === 'Hidden Music <b>II</b>' && (await s.sql('SELECT name FROM libraries WHERE id = ?', music.dav))[0].name === 'Hidden Music <b>II</b>');
+    check('7 nobody else, no empty name, no book library', [(await name('ben', music.dav, 'x')).status, (await name('cy', music.dav, 'x')).status, (await name(null, music.dav, 'x')).status, (await name('ada', music.dav, '  ')).status, (await name('ada', 'books', 'x')).status].join() === '403,404,401,400,404'
+      && (await s.sql(`SELECT name FROM libraries WHERE id = 'books'`))[0].name === 'books');
+
+    const items = async (q: string) => (await call('ada', 'GET', `/api/admin/libraries/books/items${q}`)).json.items as Array<Record<string, unknown>>;
+    check('7 which storage a book is on, only when asked', (await items('?storage=1')).find((i) => i['id'] === 'b3')?.['folder_id'] === 'f-pc' && (await items('')).every((i) => !('folder_id' in i)));
+
+    const pc = (who: Who, body: object) => call(who, 'POST', '/api/admin/storage/folder/pcloud', { libraryId: lib, profileId: 'pc', rootPath: '/One', ...body });
+    const one = await pc('ada', { add: true }), folders = async () => (await s.sql('SELECT id, config_json AS c FROM library_folders WHERE library_id = ? AND provider = ?', lib, 'pcloud_oauth')) as Array<{ id: string; c: string }>;
+    check('7 a pCloud folder is added beside the others', one.status < 300 && (await folders()).length === 1 && (await s.sql('SELECT id FROM library_folders WHERE library_id = ?', lib)).length === 3, one.text);
+    const f = (await folders())[0]!.id, again = await pc('ada', { folderId: f, rootPath: '/Two' });
+    check('7 and pointed elsewhere in place', again.json?.folderId === f && (await folders()).length === 1 && (await folders())[0]!.c.includes('/Two'), again.text);
+    check('7 but not another library’s, nor by a member', [(await pc('ada', { folderId: 'f-pc', rootPath: '/X' })).status, (await pc('ben', { folderId: f, rootPath: '/X' })).status].join() === '404,403' && (await s.sql(`SELECT config_json AS c FROM library_folders WHERE id = 'f-pc'`))[0].c.includes('/Audiobooks'));
+    // Away again: what follows counts what was here before.
+    await s.sql('DELETE FROM library_scans WHERE library_id = ?', lib); await s.sql('DELETE FROM library_folders WHERE library_id = ?', lib); await s.sql('DELETE FROM libraries WHERE id = ?', lib);
+  } finally { lists.closeAllConnections(); lists.close(); }
 }
 
 // ── 5 ──

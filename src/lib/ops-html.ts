@@ -1,5 +1,5 @@
 // Internal ops dashboard — self-contained inline HTML (same pattern as
-// admin-html.ts). Served at /ops behind Cloudflare Access (src/ops/access.ts).
+// of the old admin page). Served at /ops behind Cloudflare Access (src/ops/access.ts).
 // CF Access injects its session cookie + JWT assertion on every request to the
 // Access-protected paths (/ops AND /api/ops), so the fetch below is already
 // authenticated — no client-side login logic needed.
