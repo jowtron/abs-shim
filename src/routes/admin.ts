@@ -12,9 +12,10 @@ import {
 import { runScan, addBookByPath, reprobeItem, type ScanReport } from '../scanner/scan';
 import {
   getLibrary, getLibraryOfAnyKind, listFolders, getFolderById, getAudioFiles, getItem, getBookMetadata, itemDeleteStatements,
-  listMusicLibraries, listMusicFolderRows, type LibraryFolderRow,
+  listMusicLibraries, listMusicFolderRows, getMusicFolderRow, type LibraryFolderRow,
 } from '../db/library';
 import { ABS_LIBRARY_SQL, absFolderSql, isAbsLibrary, MUSIC } from '../lib/library-kind';
+import { lastScan, scanFinished, scanStarted, tidyStorageError } from '../lib/last-scan';
 import { tellMusicWorker } from '../lib/music-push';
 import { deleteItemHeldObjects } from '../lib/episode-holds';
 import { resolveLibraryScope, viewFilter, type LibraryViewRow } from '../db/library-views';
@@ -25,7 +26,7 @@ import { backfillAnalysisRuns } from '../db/analysis-runs';
 import { probeM4b } from '../prober/m4b';
 import { probeMp3 } from '../prober/mp3';
 import { resolveProbeUrl } from '../storage/resolve';
-import type { OAuthProfileRow } from '../storage/factory';
+import { getAdapter, type OAuthProfileRow } from '../storage/factory';
 import { loadPcloudFolder, joinPcloudPath } from '../storage/pcloud-folder';
 import { AUDIBLE_ALLOWED_KEY } from '../lib/audible-delivery';
 import { S3Adapter } from '../storage/s3';
@@ -277,6 +278,20 @@ adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   return c.json({ libraryId, folderId });
 });
 
+// Give a music library another name. Music only, as below: book and podcast
+// libraries are sent to audiobook apps, some of which keep the name.
+adminRoutes.patch('/music/libraries/:id', requireTenantOwner, async (c) => {
+  const tenantId = c.get('tenantId');
+  const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+  const name = String(body['name'] ?? '').trim().slice(0, 80);
+  if (!name) return c.json({ error: 'name required' }, 400);
+  const lib = await getLibraryOfAnyKind(c.env, c.req.param('id'), tenantId);
+  if (!lib || isAbsLibrary(lib)) return c.json({ error: 'Music library not found' }, 404);
+  await c.env.DB.prepare(`UPDATE libraries SET name = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND media_type = '${MUSIC}'`)
+    .bind(name, Date.now(), lib.id, tenantId).run();
+  return c.json({ id: lib.id, name });
+});
+
 // Take a music library away again, with its storage connections. Music only:
 // a book library holds people's listening progress and is never deleted in
 // one call. Nothing on the storage is touched.
@@ -477,6 +492,29 @@ adminRoutes.post('/storage/browse', requireTenantOwner, async (c) => {
   const isAudio = body['purpose'] === MUSIC ? (p: string) => /\.(flac|mp3|m4a|ogg|oga|opus)$/i.test(p) : isAudiobookFile;
   const audioFiles = entries.filter((e) => !e.isDir && isAudio(e.relPath)).length;
   return c.json({ path, dirs, audioFiles, files: entries.filter((e) => !e.isDir).length });
+});
+
+// Is a storage connection that is already attached still answering? Lists its
+// top folder with the saved credentials, which stay here: the answer is
+// yes with a time and what is there, or no with the storage's own reason.
+// Any kind of library, music included. Owner-only, like attaching.
+adminRoutes.post('/storage/folder/:id/test', requireTenantOwner, async (c) => {
+  const id = c.req.param('id'), tenantId = c.get('tenantId');
+  const folder = await getFolderById(c.env, id, tenantId) ?? await getMusicFolderRow(c.env, id, tenantId);
+  if (!folder) return c.json({ error: 'Folder not found' }, 404);
+  if (folder.provider === 'remote') return c.json({ error: 'This library has no storage to test' }, 400);
+  if (folder.provider === 'public_url') return c.json({ error: 'A public link cannot be listed, so there is nothing to test' }, 400);
+  const started = Date.now();
+  try {
+    const adapter = await getAdapter(c.env, folder as unknown as Parameters<typeof getAdapter>[1], c.req.url);
+    const slow = new Promise<never>((_, no) => setTimeout(() => no(new Error('No answer within 20 seconds')), 20_000));
+    const entries = await Promise.race([adapter instanceof S3Adapter ? adapter.listDirectory('') : adapter.listFolder(''), slow]);
+    return c.json({ ok: true, ms: Date.now() - started, dirs: entries.filter((e) => e.isDir).length, files: entries.filter((e) => !e.isDir).length });
+  } catch (e) {
+    const error = tidyStorageError((e as Error).message);
+    const status = /\bHTTP (\d{3})\b/.exec(error)?.[1];
+    return c.json({ ok: false, ms: Date.now() - started, error, status: status ? Number(status) : null });
+  }
 });
 
 // ─── Tenant members & invites (the "household / family" sharing model) ────────
@@ -828,12 +866,25 @@ adminRoutes.post('/libraries/:id/scan', async (c) => {
     return c.json({ libraryId: scope.library.id, added, skipped: 0, errors, folders: [], durationMs: 0, feedsChecked: due.results.length });
   }
   let report: ScanReport;
+  const startedAt = Date.now();
+  await scanStarted(c.env, scope.library.id, tenantId, startedAt);
   try {
     report = await runScan(c.env, scope.library.id, tenantId);
+    await scanFinished(c.env, scope.library.id, startedAt, report);
   } catch (e) {
+    await scanFinished(c.env, scope.library.id, startedAt, null, (e as Error).message);
     return c.json({ error: 'Scan failed', detail: (e as Error).message }, 502);
   }
   return c.json(report);
+});
+
+// The last scan of a book library, whoever ran it: the page that asked for a
+// scan is the only one the report goes to, and it is gone once that page is.
+// Any member, like the scan itself.
+adminRoutes.get('/libraries/:id/last-scan', async (c) => {
+  const scope = await resolveLibraryScope(c.env, c.req.param('id'), c.get('tenantId'));
+  if (!scope) return c.json({ error: 'Library not found' }, 404);
+  return c.json({ scan: await lastScan(c.env, scope.library.id) });
 });
 
 // Add one book by relative path, bypassing the folder-listing scanner. Works

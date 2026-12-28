@@ -31,11 +31,9 @@ import { cleanPushLog } from './lib/push';
 import { runPodcastTick } from './lib/podcasts';
 import { runCatalogTick } from './lib/abb-catalog';
 import { signupRoutes } from './routes/signup';
-import { renderSignupHtml } from './lib/signup-html';
 import { passwordResetRoutes } from './routes/password-reset';
 import { findLoginAccount } from './auth/login';
 import { accountRoutes } from './routes/account';
-import { renderResetHtml } from './lib/reset-html';
 import { listProgressForMe, getProgress, upsertProgress, progressToAbs, type PlayedRules } from './db/progress';
 import { itemFinishRemaining } from './db/podcasts';
 import { listSessionsByUser } from './db/sessions';
@@ -44,7 +42,7 @@ import { headFromRow, streamAudio } from './storage/resolve';
 import { streamEpisode } from './lib/episode-stream';
 import { getFolderById, getFolderByIdUnscoped, getMp4SessionTarget, getStreamingTarget } from './db/library';
 import { runMp4Tick, serveMp4View } from './lib/mp4-views';
-import { ADMIN_HTML } from './lib/admin-html';
+import { guiPage } from './lib/gui-html';
 import { LANDING_HTML } from './lib/landing-html';
 import { OPS_HTML } from './lib/ops-html';
 import { opsRoutes } from './routes/ops';
@@ -555,16 +553,16 @@ app.route('/api/admin', adminRoutes);
 // Public self-serve signup (approval-gated). The API lives under /api/signup;
 // the form page is served at /signup. See src/routes/signup.ts.
 app.route('/api/signup', signupRoutes);
-app.get('/signup', (c) => c.html(renderSignupHtml(c.env.TURNSTILE_SITE_KEY)));
-app.get('/signup/', (c) => c.html(renderSignupHtml(c.env.TURNSTILE_SITE_KEY)));
+app.get('/signup', (c) => guiPage('signup', c.env.TURNSTILE_SITE_KEY));
+app.get('/signup/', (c) => guiPage('signup', c.env.TURNSTILE_SITE_KEY));
 
 // Passwords (migration 0029, src/lib/password-reset.ts): the public
 // "Forgot password?" API and page, and the signed-in user's own email and
 // password (/api/me/account, plus ABS's PATCH /api/me/password).
 app.route('/api/password-reset', passwordResetRoutes);
 app.route('/api/me', accountRoutes);
-app.get('/reset', (c) => c.html(renderResetHtml(c.env.TURNSTILE_SITE_KEY), 200, { 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }));
-app.get('/reset/', (c) => c.html(renderResetHtml(c.env.TURNSTILE_SITE_KEY), 200, { 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }));
+app.get('/reset', (c) => guiPage('reset', c.env.TURNSTILE_SITE_KEY));
+app.get('/reset/', (c) => guiPage('reset', c.env.TURNSTILE_SITE_KEY));
 
 // wharf nodes' hourly pCloud-token reports (ops/pcloud-health/), keyed by
 // the NODE_HEALTH_KEY secret rather than a user. See src/lib/node-health.ts.
@@ -577,14 +575,15 @@ app.route('/api/ops', opsRoutes);
 app.get('/ops', requireOpsAccess, (c) => c.html(OPS_HTML));
 app.get('/ops/', requireOpsAccess, (c) => c.html(OPS_HTML));
 
-// Admin UI: a self-contained HTML page (see src/lib/admin-html.ts). Registered
+// Rhapsode's own page: a small shell (src/lib/gui-html.ts), everything else
+// static files in web/gui. Registered
 // before the SPA notFound fallback so the Nuxt index.html doesn't hijack it.
-app.get('/admin', (c) => c.html(ADMIN_HTML));
-app.get('/admin/', (c) => c.html(ADMIN_HTML));
+app.get('/admin', () => guiPage('app'));
+app.get('/admin/', () => guiPage('app'));
 // Friendly user-facing alias for the same management page. /admin stays as an
 // alias; the signup "Sign in" link points here.
-app.get('/account', (c) => c.html(ADMIN_HTML));
-app.get('/account/', (c) => c.html(ADMIN_HTML));
+app.get('/account', () => guiPage('app'));
+app.get('/account/', () => guiPage('app'));
 
 // Proxy stream route — for adapters that can't 302 (WebDAV today, possibly
 // other backends later). The URL is HMAC-signed by the adapter's resolveUrl;
@@ -874,6 +873,8 @@ export default {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'public, max-age=300',
+          'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
