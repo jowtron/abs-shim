@@ -13,6 +13,9 @@ export type Env = {
   // Audible routes answer 503 when either is missing.
   WHARF_ROUTER?: Fetcher;
   ROUTER_TOKEN?: string;
+  // The music Worker, told when an account changes (src/lib/music-push.ts).
+  // Optional, and it must stay so: this Worker is deployed first.
+  RHAPSODE_MUSIC?: { accountChanged(userId: string): Promise<void> };
   // Secrets (set via `wrangler secret put`):
   JWT_SECRET?: string;
   // AES-256-GCM key (base64, 32 bytes) for per-tenant secrets in D1 — see src/lib/secret-box.ts.

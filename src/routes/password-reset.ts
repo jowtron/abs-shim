@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Env } from '../types';
 import { verifyTurnstile, sendPushover } from '../lib/notify';
 import { emailConfigured } from '../lib/email';
+import { tellMusicWorker } from '../lib/music-push';
 import {
   allow, accountsForLogin, sendResetEmails, findResetLink, completeReset,
   linkOrigin, sendPasswordChangedNotice,
@@ -66,6 +67,7 @@ passwordResetRoutes.post('/complete', async (c) => {
   if (typeof body?.password !== 'string') return c.json({ error: 'Choose a new password.' }, 400);
   const r = await completeReset(c.env, body.token ?? '', body.password);
   if (!r.ok) return c.json({ error: r.error }, r.status);
+  tellMusicWorker(c.env, c.executionCtx, r.user.id);
   const origin = linkOrigin(c.env, c.req.url);
   c.executionCtx.waitUntil(Promise.all([
     sendPasswordChangedNotice(c.env, r.user, origin, 'all'),
