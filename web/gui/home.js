@@ -121,7 +121,7 @@ function newLibrary() {
       ${field('Name', '<input type="text" name="name" id="libname" maxlength="80" required value="Audiobooks">', 'Apps show this name.')}
       <div id="podnone" hidden><label class="check"><input type="checkbox" name="none"><span>No storage: play every episode from its publisher<small>Nothing is kept. Storage can be connected later.</small></span></label></div>
     </div><p class="note">Next you choose where its files are.</p>
-    <div class="acts"><a class="btn quiet" href="#/libraries">Cancel</a><button class="btn">Make it and connect storage</button></div></form>`, true);
+    <div class="acts"><a class="btn quiet" href="#/libraries">Cancel</a><button class="btn">Continue</button></div></form>`, true);
 }
 changes.libkind = (el) => {
   const n = document.getElementById('libname');

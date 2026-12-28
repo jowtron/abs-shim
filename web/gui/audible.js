@@ -2,7 +2,7 @@
 // machine, so a backup goes on when this page is closed.
 import { S, acts, again, ago, api, ask, back, banner, changes, clock, day, empty, esc, field, hashOf, head, ic, inputs, length, many, num, ok, page, picture, poll, provName, put, rows, st, submits, toast, values, where } from './core.js';
 
-const A = { accounts: [], who: '', items: [], asOf: 0, picked: new Set(), q: '', into: '', jobs: [], logs: {}, link: null, seen: {} };
+const A = { accounts: [], who: '', items: [], asOf: 0, picked: new Set(), q: '', into: '', jobs: [], logs: {}, link: null, live: false, seen: {} };
 const base = '/api/admin/audible/';
 const enc = encodeURIComponent;
 const MARKETS = { au: 'Audible Australia', us: 'Audible US', uk: 'Audible UK', ca: 'Canada', de: 'Germany', fr: 'France', it: 'Italy', es: 'Spain', jp: 'Japan', in: 'India', br: 'Brazil' };
@@ -26,7 +26,8 @@ const frame = (body) => page(`${back('#/add', 'Add')}${head('From Audible', 'Bac
 export async function audible() {
   if (!folders().length) return frame(`<div class="card">${empty('cloud', 'This needs a book library with storage', 'The books are copied to pCloud, an S3 bucket or a NAS.', S.status.role === 'owner' ? '<a class="btn" href="#/libraries">Libraries</a>' : '')}</div>`);
   let r;
-  try { r = await api(base + 'accounts'); } catch (e) {
+  // The kept list is a step behind right after linking or unlinking one.
+  try { r = await api(`${base}accounts${A.live ? '?live=1' : ''}`); A.live = false; } catch (e) {
     if (e.status === 403 || e.status === 503) return frame(banner('hold', 'lock', 'Audible import is not on for this library.', e.status === 403 ? 'The person who runs this server can allow it.' : 'This server has no machine to do it.'));
     if (e.status === 401) throw e;
     return frame(banner('bad', 'nowifi', 'The Audible service is not answering.', esc(e.message), '<button type="button" class="btn quiet small" data-act="reload">Try again</button>'));
@@ -38,12 +39,13 @@ export async function audible() {
     <div id="audtitles">${A.accounts.length ? '<div class="card" data-gap role="status" aria-label="Loading"><div class="skel block"></div><div class="skel block"></div></div>' : ''}</div><div id="audjobs">${jobs()}</div>`),
   after: () => {
     if (A.who) void titles().catch(failed);
-    if (r.cached) void api(base + 'accounts?live=1').then((x) => { A.accounts = x.accounts; put('audaccounts', accounts()); }, () => {});
+    if (r.cached) void api(base + 'accounts?live=1').then((x) => { const same = names(x.accounts) === names(A.accounts); A.accounts = x.accounts; if (same) put('audaccounts', accounts()); else { A.live = true; void again(); } }, () => {});
     poll(loadJobs);
   } };
 }
+const names = (l) => l.map((a) => a.account).sort().join();
 const accounts = () => (A.accounts.length ? rows(A.accounts.map((a) => `<div class="row wrap"><span class="ico">${ic.user}</span><span class="w"><b>${esc(a.account)}${a.customer_name ? ` · ${esc(a.customer_name)}` : ''}</b><span class="num">${esc(MARKETS[a.marketplace] ?? String(a.marketplace ?? '').toUpperCase())} · ${a.library_count ? many(a.library_count, 'title') : 'titles not fetched yet'} · ${num(a.synced_count)} backed up</span></span><span class="end"><button type="button" class="btn danger small" data-act="unlink" data-v="${esc(a.account)}" aria-label="Unlink ${esc(a.account)}">Unlink</button></span></div>`)) : empty('user', 'No Audible account yet', 'Add one below.'));
-acts.unlink = async (el) => { if (!await ask(`Unlink the Audible account “${el.dataset.v}”?`, '<p>Books already backed up stay in the library. The sign-in kept for this account is removed from the server.</p>', 'Unlink')) return; await api(`${base}accounts/${enc(el.dataset.v)}`, { method: 'DELETE' }); toast('Unlinked'); await again(); };
+acts.unlink = async (el) => { if (!await ask(`Unlink the Audible account “${el.dataset.v}”?`, '<p>Books already backed up stay in the library. The sign-in kept for this account is removed from the server.</p>', 'Unlink')) return; await api(`${base}accounts/${enc(el.dataset.v)}`, { method: 'DELETE' }); A.live = true; toast('Unlinked'); await again(); };
 
 const adding = () => `<ol class="steps-list"><li><div><b>Name it and get a sign-in link</b><form data-submit="audstart"><div class="cols even">${field('Short name', `<input type="text" name="account" required pattern="[a-zA-Z0-9][a-zA-Z0-9\\-]{0,31}" autocapitalize="none" spellcheck="false" maxlength="32" value="${esc(A.link?.account)}">`, 'Letters, digits and dashes.')}${field('Store', `<select name="marketplace">${Object.entries(MARKETS).map(([k, w]) => `<option value="${k}"${A.link?.marketplace === k ? ' selected' : ''}>${w}</option>`).join('')}</select>`, 'Where the account buys its books.')}</div><div class="acts" data-pad><button class="btn quiet small">Get the sign-in link</button></div></form></div></li>
   <li><div><b>Open the link and sign in at Amazon</b><p class="muted small">Use the account whose books you want. Your Amazon password goes only to Amazon.</p>${A.link ? `<div class="acts" data-pad><a class="btn small" href="${esc(A.link.url)}" target="_blank" rel="noopener noreferrer">Sign in at Amazon${ic.out}</a></div><p class="note">The link works until ${clock(A.link.until)}.</p>` : ''}</div></li>
@@ -56,7 +58,8 @@ submits.audstart = async (form) => {
 };
 submits.audfinish = async (form) => {
   const r = await api(base + 'accounts/finish', { body: { account: A.link.account, response_url: values(form).url.trim() } });
-  A.link = null; A.who = r.account; A.items = [];
+  A.link = null; A.live = true; A.who = r.account; A.items = [];
+  form.closest('details').open = false;
   toast(`${r.account} is linked. Fetching its titles…`); await again();
 };
 

@@ -58,6 +58,8 @@ export async function api(path, { method, body, headers, signal, open } = {}) {
   }
   const type = res.headers.get('content-type') ?? '';
   const data = res.status === 204 ? null : type.includes('json') ? await res.json().catch(() => null) : await res.text().catch(() => '');
+  // Something was changed: the next screen reads what there is again.
+  if (res.ok && (method ?? (body === undefined ? 'GET' : 'POST')) !== 'GET') S.at = 0;
   if (res.ok) return data;
   if (res.status === 401 && !open) { signedOut(); throw new ApiError('You are signed out.', 401); }
   const said = data && typeof data === 'object' ? [data.error, data.detail].filter((x) => typeof x === 'string').join(': ') : '';
@@ -228,7 +230,7 @@ export function sheet(html, { onClose } = {}) {
   const h = d.querySelector('h2'); if (h) { h.id = 'sheet-title'; d.setAttribute('aria-labelledby', 'sheet-title'); }
   widths(d);
   document.body.append(d);
-  d.addEventListener('close', () => { d.remove(); onClose?.(); });
+  d.addEventListener('close', () => { const t = document.getElementById('toast'); if (d.contains(t)) document.body.append(t); d.remove(); onClose?.(); });
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   d.showModal();
   return d;
@@ -287,6 +289,7 @@ export async function copy(text) {
 Object.assign(acts, {
   close: () => closeSheets(),
   reload: () => render(),
+  skip: (el, ev) => { ev.preventDefault(); main().focus(); },
   copy: async (el) => {
     if (!await copy(el.dataset.v)) { toast('This browser does not allow copying. Select the text instead.', true); return; }
     const was = el.textContent; el.textContent = 'Copied'; setTimeout(() => { el.textContent = was; }, 1500);

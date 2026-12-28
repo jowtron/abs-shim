@@ -192,7 +192,8 @@ export class WebDAVAdapter implements StorageAdapter {
     if (res.status !== 207 && res.status !== 200) throw davError('PROPFIND', res.status, xml);
     // Depth 0: the first response is the path itself.
     const block = /<\s*(?:\w+:)?response[^>]*>([\s\S]*?)<\s*\/\s*(?:\w+:)?response\s*>/.exec(xml)?.[1] ?? '';
-    const isDir = /<\s*(?:\w+:)?resourcetype[^>]*>[\s\S]*?<\s*(?:\w+:)?collection\s*\/?>/i.test(block);
+    // Go's servers (rclone among them) write <D:collection xmlns:D="DAV:"/>.
+    const isDir = /<\s*(?:\w+:)?resourcetype[^>]*>[\s\S]*?<\s*(?:\w+:)?collection\b[^>]*>/i.test(block);
     const size = Number(/<\s*(?:\w+:)?getcontentlength[^>]*>([\s\S]*?)</i.exec(block)?.[1]?.trim() ?? '0');
     const modified = Date.parse(/<\s*(?:\w+:)?getlastmodified[^>]*>([\s\S]*?)</i.exec(block)?.[1]?.trim() ?? '');
     return { size: Number.isFinite(size) ? size : 0, modifiedAt: Number.isFinite(modified) ? modified : null, isDir };
@@ -331,7 +332,8 @@ function parsePropfindXml(xml: string, baseUrl: string): RemoteEntry[] {
     let rel = path.slice(basePath.length).replace(/^\/+/, '');
     if (!rel) continue;                                  // the listed dir itself
 
-    const isDir = /<\s*(?:\w+:)?resourcetype[^>]*>[\s\S]*?<\s*(?:\w+:)?collection\s*\/?>/i.test(block);
+    // Go's servers (rclone among them) write <D:collection xmlns:D="DAV:"/>.
+    const isDir = /<\s*(?:\w+:)?resourcetype[^>]*>[\s\S]*?<\s*(?:\w+:)?collection\b[^>]*>/i.test(block);
     const sizeStr = /<\s*(?:\w+:)?getcontentlength[^>]*>([\s\S]*?)<\s*\/\s*(?:\w+:)?getcontentlength\s*>/i.exec(block)?.[1];
     const modifiedStr = /<\s*(?:\w+:)?getlastmodified[^>]*>([\s\S]*?)<\s*\/\s*(?:\w+:)?getlastmodified\s*>/i.exec(block)?.[1];
 

@@ -55,7 +55,7 @@ ${MODULES.map((m) => `<link rel="modulepreload" href="/gui/${m}.js">`).join('\n'
 <script type="module" src="/gui/main.js"></script>
 </head>
 <body class="signed-out">
-<a class="skip" href="#main">Skip to the page</a>
+<a class="skip" href="#main" data-act="skip">Skip to the page</a>
 <div class="app"><nav class="rail" id="rail" aria-label="Rhapsode"></nav><main class="main" id="main" tabindex="-1"><noscript><div class="page narrow"><h1>Rhapsode</h1><p>This page needs JavaScript.</p></div></noscript></main></div>
 <div id="toast" role="status" aria-live="polite"></div>
 </body>

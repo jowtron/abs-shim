@@ -6,7 +6,8 @@ import { storageActs } from './library.js';
 
 export const isBusy = (s) => !!s && (s.phase !== 'idle' || !s.finishedAt);
 const waiting = (s) => s.phase !== 'idle' && !!s.error && (s.retryAt ?? 0) > Date.now() - 90_000;
-const left = (s) => (s.result?.notes?.length ?? 0) + (s.result?.errors?.length ?? 0);
+// errors could not be read; notes were read and are not music (an audiobook, a podcast, 90 minutes long).
+const left = (s) => s.result?.errors?.length ?? 0;
 const place = (f) => (f.provider === 'webdav' ? 'the NAS' : f.provider === 's3' ? 'the bucket' : 'pCloud');
 export function folderState(f) {
   const s = f.scan;
@@ -15,7 +16,7 @@ export function folderState(f) {
   if (s.phase !== 'idle') return ['work', 'Scanning'];
   if (!s.finishedAt) return ['work', 'First scan is about to start'];
   if (s.error) return ['bad', 'The last scan stopped'];
-  return left(s) ? ['bad', `${many(left(s), 'file')} left out`] : ['ok', 'Up to date'];
+  return left(s) ? ['bad', `${many(left(s), 'file')} could not be read`] : ['ok', 'Up to date'];
 }
 
 const STAGES = [['list', 'Looking through the folder'], ['compare', 'Finding what changed'], ['probe', 'Reading the files'], ['send', 'Sorting into albums'], ['apply', 'Putting them in the library']];
@@ -49,11 +50,12 @@ function rested(f) {
   const change = c ? [[c.added, 'added'], [c.changed, 'changed'], [c.moved, 'moved'], [c.gone, 'gone']].filter(([x]) => x).map(([x, w]) => `${num(x)} ${w}`).join(', ') : '';
   const kinds = Object.entries(r?.unread ?? {}).map(([k, x]) => `${num(x)} .${esc(k)}`).join(', ');
   const again_ = `<button type="button" class="btn${n || s.error ? '' : ' quiet'} small" data-act="scanfolder" data-v="${esc(f.id)}">Scan now</button>`;
-  const list = [...(r?.errors ?? []), ...(r?.notes ?? [])];
+  const rowsOf = (list, tone) => `<ul class="rows" data-flush>${list.map((x) => `<li><div class="row"><span class="ico${tone}">${tone ? ic.alert : ic.note}</span><span class="w"><b class="mono">${esc(x.path)}</b><span>${esc(x.reason)}</span></span></div></li>`).join('')}</ul>`, notes = r?.notes ?? [];
   return `${s.error ? `<div data-pad>${banner('bad', 'alert', `The last scan stopped ${when(s.finishedAt)}.`, `${esc(s.error)}. ${s.nextAt ? `It is tried again by itself ${when(s.nextAt)}.` : ''}`, again_ + `<button type="button" class="btn quiet small" data-act="testsaved" data-v="${esc(f.id)}">Test connection</button>`)}</div>`
-    : n ? `<div data-pad>${banner('bad', 'alert', `Finished ${when(s.finishedAt)} with ${many(n, 'file')} left out.`, `${change ? `${change}. ` : ''}The rest can be played.`, again_)}</div>`
+    : n ? `<div data-pad>${banner('bad', 'alert', `Finished ${when(s.finishedAt)} with ${many(n, 'file')} that could not be read.`, `${change ? `${change}. ` : ''}The rest can be played.`, again_)}</div>`
       : `<p class="muted small num" data-pad>Scanned ${ago(s.finishedAt)}${change ? ` · last change: ${change}` : ''} · looked at again every day</p><div class="acts" data-pad>${again_}</div>`}
-    ${list.length ? `<details class="more" open><summary>Left out (${num(list.length)})</summary><ul class="rows" data-flush>${list.map((x) => `<li><div class="row"><span class="ico tone-bad">${ic.alert}</span><span class="w"><b class="mono">${esc(x.path)}</b><span>${esc(x.reason)}</span></span></div></li>`).join('')}</ul><p class="note">Files that could not be read are tried again on the next scan.</p></details>` : ''}
+    ${n ? `<details class="more" open><summary>Could not be read (${num(n)})</summary>${rowsOf(r.errors, ' tone-bad')}<p class="note">They are tried again on the next scan.</p></details>` : ''}
+    ${notes.length ? `<details class="more"><summary>Not music, so left out (${num(notes.length)})</summary>${rowsOf(notes, '')}<p class="note">Files marked as audiobooks, speech or podcasts, and single files over 90 minutes, stay out of a music library.</p></details>` : ''}
     ${kinds ? `<p class="note num">Can’t be read from cloud storage yet, so not played: ${kinds}.</p>` : ''}`;
 }
 function card(l, f) {
