@@ -215,13 +215,12 @@ async function musicStatus(env: Env, tenantId: string) {
 // Owner-only. Until podcasts (2026-10-06) libraries were only ever made by
 // seed SQL. Body: {name, mediaType: 'book'|'podcast', storage}, where storage
 // is {profileId, rootPath} to put the library on a connected pCloud account,
-// or 'none' for a podcast library that only streams from the publishers.
-// /admin lists libraries by their folders, so one is always created with it.
+// or 'none' for a podcast library that only streams from the publishers, and
+// for a book library whose S3 or WebDAV storage is attached right after.
 //
 // mediaType 'music' makes a library for the music Worker (src/music-bridge.ts),
 // which no audiobook app is ever shown (src/lib/library-kind.ts). Its storage
-// may be 'none' too, and then no folder is made: S3 and WebDAV are attached
-// afterwards, and /admin's Music card lists it with or without one.
+// may be 'none' too. For both, 'none' makes no folder.
 adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
   const tenantId = c.get('tenantId');
@@ -232,11 +231,10 @@ adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   let provider: string;
   let config: string;
   let profileId: string | null = null;
-  if (storage === 'none' && mediaType === MUSIC) {
+  if (storage === 'none' && mediaType !== 'podcast') {
     provider = '';
     config = '';
   } else if (storage === 'none') {
-    if (mediaType !== 'podcast') return c.json({ error: 'A book library needs storage' }, 400);
     provider = 'remote';
     config = '{}';
   } else if (storage && typeof storage === 'object' && typeof (storage as Record<string, unknown>)['profileId'] === 'string') {
@@ -678,6 +676,20 @@ adminRoutes.post('/storage/folder/pcloud', requireTenantOwner, async (c) => {
   if (!profile) return c.json({ error: 'Profile not found' }, 404);
 
   const config = JSON.stringify({ rootPath });
+  // `folderId`: point this one connection somewhere else, for instance at a
+  // newly signed-in account after the old one was disconnected. Its books
+  // keep their rows, so everyone's place stays.
+  if (typeof body['folderId'] === 'string') {
+    const done = await c.env.DB.prepare(
+      `UPDATE library_folders SET config_json = ?, profile_id = ? WHERE id = ? AND library_id = ? AND tenant_id = ? AND provider = 'pcloud_oauth'`,
+    ).bind(config, profileId, body['folderId'], libraryId, tenantId).run();
+    return done.meta.changes ? c.json({ folderId: body['folderId'] }) : c.json({ error: 'Folder not found' }, 404);
+  }
+  // `add`: one more place for a book library to read from. Without it the
+  // library's first connection is re-pointed (below), whatever kind it is.
+  if (body['add'] === true && lib.media_type === 'book') {
+    return upsertFolderProvider(c.env, libraryId, tenantId, 'pcloud_oauth', config, profileId);
+  }
   // A music library may read several pCloud folders, so attaching adds one;
   // it never re-points the first.
   if (!isAbsLibrary(lib)) {
@@ -1396,8 +1408,13 @@ adminRoutes.get('/libraries/:libId/items', async (c) => {
     size_bytes: number;
     file_ids: string | null;
   }>();
+  // Which storage each book is on, only when asked (?storage=1).
+  const on = c.req.query('storage') === '1'
+    ? new Map((await c.env.DB.prepare('SELECT id, folder_id FROM library_items WHERE library_id = ? AND tenant_id = ?')
+      .bind(c.req.param('libId'), c.get('tenantId')).all<{ id: string; folder_id: string }>()).results.map((r) => [r.id, r.folder_id]))
+    : null;
   return c.json({
-    items: rows.results.map((r) => ({ ...r, file_ids: r.file_ids ? JSON.parse(r.file_ids) as string[] : [] })),
+    items: rows.results.map((r) => ({ ...r, file_ids: r.file_ids ? JSON.parse(r.file_ids) as string[] : [], ...(on ? { folder_id: on.get(r.id) } : {}) })),
   });
 });
 

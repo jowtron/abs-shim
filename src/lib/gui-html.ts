@@ -29,7 +29,7 @@ function csp(turnstile: boolean): string {
   ].join('; ');
 }
 
-const MODULES = ['main', 'core', 'home', 'library', 'connect', 'podcasts', 'music', 'radio', 'add', 'upload', 'abb', 'audible', 'apps', 'people', 'account', 'server', 'gate'];
+const MODULES = ['main', 'core', 'icons', 'home', 'library', 'connect', 'podcasts', 'music', 'radio', 'add', 'upload', 'abb', 'audible', 'apps', 'people', 'account', 'server', 'gate', 'webauthn'];
 
 export function guiPage(page: 'app' | 'signup' | 'reset', turnstileSiteKey?: string): Response {
   const turnstile = page !== 'app';
