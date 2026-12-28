@@ -23,7 +23,7 @@ h3 { font-size: 1.08rem; font-weight: 700; display: flex; align-items: center; g
 .loom .mid::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 2px dashed var(--accent); opacity: .7; } .loom .mid b { font-weight: 500; background: var(--card); position: relative; padding: 2px 8px; margin-left: -8px; } .loom .mid img { box-shadow: 0 0 0 6px var(--card); }
 @media (min-width: 820px) { .loom { grid-template-columns: minmax(0, 1fr) 260px minmax(0, 1fr); align-items: center; } .loom .mid { flex-direction: column; padding: 0 20px; } .loom .mid::before { left: 0; right: 0; top: 26px; bottom: auto; border-left: 0; border-top: 2px dashed var(--accent); } .loom .mid b { margin: 0; } }
 .three { display: grid; gap: 12px; } @media (min-width: 820px) { .three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .two .card + .card { margin-top: 0; } }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 20px; } .two .card + .card { margin-top: 12px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 20px; } @media (max-width: 819px) { .two .card + .card { margin-top: 12px; } }
 .card ul { list-style: none; padding: 0; margin-top: 10px; } .card li { padding: 9px 0; border-top: 1px solid var(--border); color: var(--muted); } .card li b { color: var(--text); font-weight: 620; } .card p { color: var(--muted); margin-top: 8px; }
 .card h3 svg { width: 22px; height: 22px; color: var(--accent); }
 .tag { display: inline-flex; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--borderStrong); font-size: .76rem; font-weight: 700; color: var(--accent); }
