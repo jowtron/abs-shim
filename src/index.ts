@@ -59,6 +59,8 @@ import { WebDAVAdapter } from './storage/webdav';
 // Durable Object classes must be re-exported from the Worker entrypoint.
 export { SignupRateLimitDO } from './do/signup-limiter';
 export { ArchiveExtractDO } from './do/archive-extract';
+// Not a public route: only a Worker bound to it by name can call it.
+export { MusicBridge } from './music-bridge';
 
 const app = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 

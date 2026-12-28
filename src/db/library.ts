@@ -1,4 +1,5 @@
 import type { Env } from '../types';
+import { ABS_LIBRARY_SQL, absFolderSql, MUSIC } from '../lib/library-kind';
 import { getEpisodeForFile, type EpisodeRow } from './podcasts';
 import { episodeExt, episodeMime } from '../lib/podcast-shapes';
 import { findHoldForFile, type HoldRow } from '../lib/episode-holds';
@@ -112,34 +113,65 @@ export type ChapterRow = {
 // with no change to the response wire shape. getChapters is the only
 // exception: chapters carry no tenant_id, but they're only ever fetched for
 // an item that the caller already tenant-verified (via getItem/buildItemBundle).
+//
+// The library and folder getters also leave out music libraries (null, or not
+// in the list): see src/lib/library-kind.ts. What /admin and the music Worker
+// need of those has its own functions, below, with music in the name.
 
 export async function listLibraries(env: Env, tenantId: string): Promise<LibraryRow[]> {
   const r = await env.DB.prepare(
-    'SELECT * FROM libraries WHERE tenant_id = ? ORDER BY display_order ASC, created_at ASC',
+    `SELECT * FROM libraries WHERE tenant_id = ? AND ${ABS_LIBRARY_SQL} ORDER BY display_order ASC, created_at ASC`,
   ).bind(tenantId).all<LibraryRow>();
   return r.results;
 }
 
 export async function getLibrary(env: Env, id: string, tenantId: string): Promise<LibraryRow | null> {
-  return env.DB.prepare('SELECT * FROM libraries WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first<LibraryRow>();
+  return env.DB.prepare(`SELECT * FROM libraries WHERE id = ? AND tenant_id = ? AND ${ABS_LIBRARY_SQL}`).bind(id, tenantId).first<LibraryRow>();
 }
 
 export async function listFolders(env: Env, libraryId: string, tenantId: string): Promise<LibraryFolderRow[]> {
   const r = await env.DB.prepare(
-    'SELECT * FROM library_folders WHERE library_id = ? AND tenant_id = ? ORDER BY added_at ASC',
+    `SELECT * FROM library_folders WHERE library_id = ? AND tenant_id = ? AND ${absFolderSql()} ORDER BY added_at ASC`,
   ).bind(libraryId, tenantId).all<LibraryFolderRow>();
   return r.results;
 }
 
 export async function getFolderById(env: Env, id: string, tenantId: string): Promise<LibraryFolderRow | null> {
-  return env.DB.prepare('SELECT * FROM library_folders WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first<LibraryFolderRow>();
+  return env.DB.prepare(`SELECT * FROM library_folders WHERE id = ? AND tenant_id = ? AND ${absFolderSql()}`).bind(id, tenantId).first<LibraryFolderRow>();
+}
+
+// ── Music libraries: /admin's Music card and src/music-bridge.ts only ──
+
+export async function listMusicLibraries(env: Env, tenantId: string): Promise<LibraryRow[]> {
+  return (await env.DB.prepare(
+    `SELECT * FROM libraries WHERE tenant_id = ? AND media_type = '${MUSIC}' ORDER BY display_order ASC, created_at ASC`,
+  ).bind(tenantId).all<LibraryRow>()).results;
+}
+
+export type MusicFolderRow = LibraryFolderRow & { provider: string; library_name: string; display_order: number };
+const MUSIC_FOLDERS = `SELECT lf.*, l.name AS library_name, l.display_order
+  FROM library_folders lf JOIN libraries l ON l.id = lf.library_id AND l.tenant_id = lf.tenant_id AND l.media_type = '${MUSIC}'`;
+
+export async function listMusicFolderRows(env: Env, tenantId: string): Promise<MusicFolderRow[]> {
+  return (await env.DB.prepare(`${MUSIC_FOLDERS} WHERE lf.tenant_id = ? ORDER BY l.display_order, l.created_at, lf.added_at`)
+    .bind(tenantId).all<MusicFolderRow>()).results;
+}
+
+export async function getMusicFolderRow(env: Env, id: string, tenantId: string): Promise<MusicFolderRow | null> {
+  return env.DB.prepare(`${MUSIC_FOLDERS} WHERE lf.id = ? AND lf.tenant_id = ?`).bind(id, tenantId).first<MusicFolderRow>();
+}
+
+// Attaching storage is the same for every kind of library, so its routes ask
+// for any of them.
+export async function getLibraryOfAnyKind(env: Env, id: string, tenantId: string): Promise<LibraryRow | null> {
+  return env.DB.prepare('SELECT * FROM libraries WHERE id = ? AND tenant_id = ?').bind(id, tenantId).first<LibraryRow>();
 }
 
 // Unscoped folder lookup — ONLY for the HMAC-signed /public/proxy route, where
 // authorization comes from the signature (minted for that specific folder),
 // not from a user's tenant context. Do not use elsewhere.
 export async function getFolderByIdUnscoped(env: Env, id: string): Promise<LibraryFolderRow | null> {
-  return env.DB.prepare('SELECT * FROM library_folders WHERE id = ?').bind(id).first<LibraryFolderRow>();
+  return env.DB.prepare(`SELECT * FROM library_folders WHERE id = ? AND ${absFolderSql()}`).bind(id).first<LibraryFolderRow>();
 }
 
 // `issuesOnly` is ABS's `filter=issues` (items flagged missing or invalid).

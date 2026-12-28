@@ -5,6 +5,7 @@ import { verifyPassword, passwordProblem } from '../auth/password';
 import { issueAccessToken } from '../auth/tokens';
 import { sessionCookie } from '../auth/cookie';
 import { emailConfigured } from '../lib/email';
+import { tellMusicWorker } from '../lib/music-push';
 import {
   allow, setPassword, dropEmailedLinks, linkOrigin, plausibleEmail,
   sendPasswordChangedNotice, sendEmailChangedNotice,
@@ -71,6 +72,7 @@ async function applyChange(c: C, ch: Change): Promise<ChangeResult> {
   if (newPassword) {
     const gen = await setPassword(c.env, user.id, newPassword, { signOutEverywhere: !!ch.signOutOthers });
     if (gen != null) {
+      tellMusicWorker(c.env, c.executionCtx, user.id);
       // The new stamp just killed this device's token too: hand it a new one.
       accessToken = (await issueAccessToken(c.env, { id: user.id, username: user.username, tokens_valid_after: gen })).token;
       c.header('Set-Cookie', sessionCookie(accessToken, c.req.url), { append: true });

@@ -78,6 +78,7 @@ export const ADMIN_HTML = String.raw`<!doctype html>
     .upload-item .row-btn { padding: 0.1rem 0.5rem; font-size: 0.75rem; }
     .spinner { display: inline-block; width: 0.8em; height: 0.8em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: -0.1em; margin-right: 0.4em; }
     @keyframes spin { to { transform: rotate(360deg); } }
+    .badge-music { display: inline-block; font-size: 0.72rem; padding: 0.05rem 0.45rem; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }
     .abb-cover { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; background: var(--border); display: block; }
     /* Search field with an inline × clear button (hidden while empty). */
     .search-wrap { position: relative; flex: 1; min-width: 160px; display: flex; }
@@ -433,6 +434,12 @@ npx wrangler secret put PCLOUD_CLIENT_SECRET</pre>
     <div id="libraries-body" class="muted">Loading…</div>
   </div>
 
+  <div id="music-card" class="card" style="display:none">
+    <h2>Music</h2>
+    <p class="muted" id="music-card-text" style="margin-top:0"></p>
+    <a class="btn" id="music-open" href="/music/admin">Open Music</a>
+  </div>
+
   <div id="cover-cache-card" class="card">
     <h2>Cover cache</h2>
     <p class="muted">Covers are probed from the m4b on first request and stored in R2 so subsequent loads (from any CF POP) are fast. Click below to pre-fetch every library item's cover now.</p>
@@ -516,6 +523,7 @@ function showLoginForm() {
   document.getElementById('connections-card').style.display = 'none';
   document.getElementById('libraries-card').style.display = 'none';
   document.getElementById('cover-cache-card').style.display = 'none';
+  document.getElementById('music-card').style.display = 'none';
   document.getElementById('r2-usage-card').style.display = 'none';
   document.getElementById('members-card').style.display = 'none';
   document.getElementById('all-users-card').style.display = 'none';
@@ -888,7 +896,7 @@ async function refresh() {
   let status, libs;
   try {
     [status, libs] = await Promise.all([
-      api('/api/admin/storage/status'),
+      api('/api/admin/storage/status?music=1'),
       api('/api/libraries'),
     ]);
   } catch (e) {
@@ -906,6 +914,7 @@ async function refresh() {
   renderConnections(status);
   renderConnectActions(status);
   renderLibraries(status, libs.libraries || []);
+  renderMusic(status);
   renderAbb(status, libs.libraries || []);
   renderHousehold(status);
   renderMembers(status);
@@ -1246,7 +1255,8 @@ async function loadAllUsers() {
 
 function renderLibraries(status, libraries) {
   const body = document.getElementById('libraries-body');
-  if (!libraries.length) {
+  const music = status.music || { libraries: [], ready: false };
+  if (!libraries.length && !music.libraries.length && !(music.ready && status.role === 'owner')) {
     body.innerHTML = '<p class="muted">No libraries configured.</p>';
     return;
   }
@@ -1357,9 +1367,11 @@ function renderLibraries(status, libraries) {
 
     html += '</div>';
   }
+  for (const lib of music.libraries) html += musicLibraryHtml(lib, isOwner, status);
   if (isOwner) html += newLibraryHtml(status);
   body.innerHTML = html;
   wirePodcastLibraries(body, status);
+  wireMusicLibraries(body);
   wireNewLibrary(body, status);
 
   body.querySelectorAll('[data-remove-folder]').forEach((btn) => {
@@ -1369,7 +1381,9 @@ function renderLibraries(status, libraries) {
       // one. The files on the storage are never touched, so re-attaching and
       // scanning brings them back (listening progress doesn't come back).
       const books = Number(btn.dataset.folderBooks || '0');
-      const msg = books
+      const msg = btn.dataset.music
+        ? 'Disconnect this music storage? Its songs leave the music library. The files themselves are NOT deleted.'
+        : books
         ? 'Detach this backend and remove its ' + books + ' book' + (books === 1 ? '' : 's') + ' from the library?\n\n'
           + 'The files themselves are NOT deleted — they stay where they are, and re-attaching then scanning brings them back. '
           + 'Listening progress for those books is lost.'
@@ -1456,7 +1470,7 @@ function renderLibraries(status, libraries) {
       if (!secretAccessKey) return;
       // Credentials first, then browse the bucket — picking the folder from
       // a list beats typing a prefix and finding out at scan time.
-      const prefix = await pickRemoteFolder('s3', { endpoint, bucket, region, accessKeyId, secretAccessKey });
+      const prefix = await pickRemoteFolder('s3', { endpoint, bucket, region, accessKeyId, secretAccessKey }, { purpose: btn.dataset.purpose });
       if (prefix == null) return;
       try {
         await api('/api/admin/storage/folder/s3', {
@@ -1480,7 +1494,7 @@ function renderLibraries(status, libraries) {
       if (!username) return;
       const password = prompt('Password (or app-specific token):');
       if (!password) return;
-      const rootPath = await pickRemoteFolder('webdav', { baseUrl, username, password });
+      const rootPath = await pickRemoteFolder('webdav', { baseUrl, username, password }, { purpose: btn.dataset.purpose });
       if (rootPath == null) return;
       try {
         await api('/api/admin/storage/folder/webdav', {
@@ -1661,7 +1675,7 @@ function renderLibraries(status, libraries) {
         || (profiles.length === 1 ? profiles[0].id
             : prompt('pCloud profile id:', profiles[0].id));
       if (!profileId) return;
-      const picked = await pickRemoteFolder('pcloud_oauth', {}, { profileId });
+      const picked = await pickRemoteFolder('pcloud_oauth', {}, { profileId, purpose: btn.dataset.purpose });
       if (picked == null) return;
       const rootPath = '/' + picked;
       try {
@@ -2085,6 +2099,58 @@ async function podLoadShows(libId, panel, status, hasPcloud) {
   }));
 }
 
+// ─── Music libraries ────────────────────────────────────────────────────────
+//
+// Only the storage is managed here (connections live in one place, and the
+// attach buttons are the audiobook ones); songs, scans and app passwords are
+// the music Worker's own page, /music/admin. Audiobook apps are never shown
+// these: they come from status.music, not from /api/libraries.
+
+function musicLibraryHtml(lib, isOwner, status) {
+  const id = escapeHtml(lib.id);
+  let h = '<div data-music-library="' + id + '" style="margin-bottom: 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border);">';
+  h += '<strong>' + escapeHtml(lib.name) + '</strong> <span class="badge-music">music</span> <span class="muted">· ' + id + '</span>';
+  h += '<div style="margin: 0.5rem 0;">';
+  for (const f of lib.folders) {
+    h += '<div style="display:flex; gap:0.5rem; align-items:center; padding:0.4rem 0.5rem; margin:0.25rem 0; background:var(--bg); border:1px solid var(--border); border-radius:4px; flex-wrap:wrap;">';
+    h += '<code style="flex-shrink:0">' + escapeHtml(f.provider) + '</code><span class="badge-music">music</span>';
+    h += '<span class="muted" style="flex:1; min-width:0; font-size: 0.85rem; word-break: break-all;">' + describeFolder(f) + '</span>';
+    if (isOwner) h += '<button class="danger" data-music="1" data-remove-folder="' + escapeHtml(f.id) + '" data-folder-books="0" style="font-size:0.8rem; padding:0.2rem 0.6rem; flex-shrink:0">Remove</button>';
+    h += '</div>';
+  }
+  if (!lib.folders.length) h += '<span class="muted" style="font-size:0.85rem">No storage yet. Connect the folder your music is in:</span>';
+  h += '</div>';
+  if (isOwner) {
+    h += '<div class="row" style="flex-wrap: wrap; gap: 0.5rem;">';
+    h += '<button class="secondary" data-purpose="music" data-attach-s3="' + id + '">S3-compat (R2 / B2 / S3 / Wasabi)</button>';
+    h += '<button class="secondary" data-purpose="music" data-attach-webdav="' + id + '">WebDAV (NAS)</button>';
+    if ((status.profiles || []).some((p) => p.provider === 'pcloud')) h += '<button class="secondary" data-purpose="music" data-attach-pcloud="' + id + '">pCloud (OAuth)</button>';
+    h += '<button class="danger" data-delete-music="' + id + '">Remove library</button>';
+    h += '</div>';
+  }
+  return h + '</div>';
+}
+
+function wireMusicLibraries(body) {
+  body.querySelectorAll('[data-delete-music]').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('Remove this music library and disconnect its storage? The files themselves are NOT deleted.')) return;
+    try {
+      await api('/api/admin/music/libraries/' + encodeURIComponent(btn.dataset.deleteMusic), { method: 'DELETE' });
+      refresh();
+    } catch (e) { if (!(e instanceof UnauthorizedError)) showError('Remove failed: ' + e.message); }
+  }));
+}
+
+// Every signed-in person gets the link: app passwords are each person's own.
+function renderMusic(status) {
+  const music = status.music || { ready: false, libraries: [] };
+  document.getElementById('music-card').style.display = music.ready || music.libraries.length ? '' : 'none';
+  document.getElementById('music-open').style.display = music.ready ? '' : 'none';
+  document.getElementById('music-card-text').textContent = music.ready
+    ? 'Listen with any Subsonic app. Make a password for each app there' + (status.role === 'owner' ? ', and scan your music.' : '.')
+    : 'This server has no music service connected yet, so these libraries cannot be played.';
+}
+
 // Owner-only "New library" form at the foot of the Libraries card. Book
 // libraries need storage; a podcast library may have none (stream only).
 function newLibraryHtml(status) {
@@ -2092,7 +2158,8 @@ function newLibraryHtml(status) {
   let h = '<details style="margin-top:0.5rem"><summary>New library…</summary>';
   h += '<div class="upload-row" style="margin-top:0.5rem">';
   h += '<input type="text" data-newlib-name placeholder="Name, e.g. Podcasts" style="flex:1;min-width:10rem">';
-  h += '<select data-newlib-type><option value="podcast">Podcasts</option><option value="book">Audiobooks</option></select>';
+  h += '<select data-newlib-type><option value="podcast">Podcasts</option><option value="book">Audiobooks</option>'
+    + (status.music && status.music.ready ? '<option value="music">Music</option>' : '') + '</select>';
   h += '<select data-newlib-storage>';
   for (const p of profiles) h += '<option value="' + escapeHtml(p.id) + '">pCloud ' + escapeHtml(p.account_label || p.id) + '</option>';
   h += '<option value="none">No storage (podcasts stream only)</option></select>';
@@ -2108,15 +2175,22 @@ function wireNewLibrary(body) {
   if (!go) return;
   const storageSel = body.querySelector('[data-newlib-storage]');
   const rootInput = body.querySelector('[data-newlib-root]');
-  const sync = () => { rootInput.style.display = storageSel.value === 'none' ? 'none' : ''; };
+  const typeSel = body.querySelector('[data-newlib-type]');
+  const none = storageSel.querySelector('option[value="none"]');
+  const noneText = none.textContent;
+  const sync = () => {
+    rootInput.style.display = storageSel.value === 'none' ? 'none' : '';
+    none.textContent = typeSel.value === 'music' ? 'S3 or WebDAV (connect it next)' : noneText;
+  };
   storageSel.addEventListener('change', sync);
+  typeSel.addEventListener('change', sync);
   sync();
   go.addEventListener('click', async () => {
     const name = body.querySelector('[data-newlib-name]').value.trim();
     const type = body.querySelector('[data-newlib-type]').value;
     if (!name) { showError('Give the library a name'); return; }
     const storage = storageSel.value === 'none' ? 'none'
-      : { profileId: storageSel.value, rootPath: rootInput.value.trim() || (type === 'podcast' ? 'Podcasts' : 'Audiobooks') };
+      : { profileId: storageSel.value, rootPath: rootInput.value.trim() || (type === 'podcast' ? 'Podcasts' : type === 'music' ? 'Music' : 'Audiobooks') };
     go.disabled = true;
     try {
       await api('/api/admin/libraries', {
@@ -3698,7 +3772,7 @@ function pickRemoteFolder(provider, config, opts) {
       try {
         r = await api('/api/admin/storage/browse', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider, config, path, profileId: opts.profileId }),
+          body: JSON.stringify({ provider, config, path, profileId: opts.profileId, purpose: opts.purpose }),
         });
         if (r.error) throw new Error(r.error);
       } catch (e) {
@@ -3708,8 +3782,8 @@ function pickRemoteFolder(provider, config, opts) {
         return;
       }
       status.textContent = r.audioFiles
-        ? r.audioFiles + ' audiobook file' + (r.audioFiles === 1 ? '' : 's') + ' here'
-        : (r.files ? r.files + ' file(s), none audiobooks' : 'No files here');
+        ? r.audioFiles + (opts.purpose === 'music' ? ' music' : ' audiobook') + ' file' + (r.audioFiles === 1 ? '' : 's') + ' here'
+        : (r.files ? r.files + (opts.purpose === 'music' ? ' file(s), none music' : ' file(s), none audiobooks') : 'No files here');
       if (path) {
         const up = document.createElement('div');
         up.className = 'browse-row';

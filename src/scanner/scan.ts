@@ -9,6 +9,7 @@ import { probeMp3, type Mp3Probe } from '../prober/mp3';
 import { deriveSeries } from '../lib/series';
 import { invalidateIdMap } from '../lib/ids';
 import { fetchLink } from '../storage/link-fetch';
+import { absFolderSql } from '../lib/library-kind';
 
 // Scanner: walk a library's folder via its storage adapter, probe each new
 // audiobook file, and upsert library_items + book_metadata + audio_files +
@@ -58,7 +59,7 @@ const ADDED_PATHS_CAP = 50;
 export async function runScan(env: Env, libraryId: string, tenantId: string): Promise<ScanReport> {
   const started = Date.now();
   const folders = await env.DB.prepare(
-    `SELECT * FROM library_folders WHERE library_id = ? AND tenant_id = ? ORDER BY added_at ASC`,
+    `SELECT * FROM library_folders WHERE library_id = ? AND tenant_id = ? AND ${absFolderSql()} ORDER BY added_at ASC`,
   ).bind(libraryId, tenantId).all<FolderRow>();
 
   const report: ScanReport = {
@@ -848,10 +849,10 @@ export async function addBookByPath(
   // delivery pump does; it writes into the library's first pCloud folder).
   const folderRow = hints?.folderId
     ? await env.DB.prepare(
-        `SELECT * FROM library_folders WHERE id = ? AND library_id = ? AND tenant_id = ?`,
+        `SELECT * FROM library_folders WHERE id = ? AND library_id = ? AND tenant_id = ? AND ${absFolderSql()}`,
       ).bind(hints.folderId, libraryId, tenantId).first<FolderRow>()
     : await env.DB.prepare(
-        `SELECT * FROM library_folders WHERE library_id = ? AND tenant_id = ? ORDER BY added_at ASC LIMIT 1`,
+        `SELECT * FROM library_folders WHERE library_id = ? AND tenant_id = ? AND ${absFolderSql()} ORDER BY added_at ASC LIMIT 1`,
       ).bind(libraryId, tenantId).first<FolderRow>();
   if (!folderRow) return { added: false, reason: 'No folder configured for library' };
 

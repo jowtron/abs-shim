@@ -21,6 +21,7 @@ import { adoptAnalysisForSize, analysisPump, whisperTranscriptFor } from './epis
 import { deleteItemHeldObjects, getHold, pruneHolds } from './episode-holds';
 import { announceArchiveDone, announceNewEpisodes } from './push';
 import { noteAudioHost } from './audio-host';
+import { isAbsLibrary } from './library-kind';
 import { followShow, isIdle } from '../db/podcast-follows';
 import {
   pcloudDeleteFile, pcloudDownloadFileAsync, pcloudEnsureFolder, pcloudRenameFile, pcloudStat, type PcloudProfile,
@@ -312,7 +313,7 @@ export type CreateResult = { itemId: string; existing: boolean; followed: boolea
 export async function createPodcast(env: Env, a: CreateArgs): Promise<CreateResult> {
   const lib = await env.DB.prepare('SELECT id, media_type FROM libraries WHERE id = ? AND tenant_id = ?')
     .bind(a.libraryId, a.tenantId).first<{ id: string; media_type: string }>();
-  if (!lib) throw new PodcastError(404, 'Library not found');
+  if (!lib || !isAbsLibrary(lib)) throw new PodcastError(404, 'Library not found');
   if (lib.media_type !== 'podcast') throw new PodcastError(400, 'That library is not a podcast library');
 
   const folder = a.folderId

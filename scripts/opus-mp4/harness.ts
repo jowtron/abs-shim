@@ -98,7 +98,7 @@ export class Rhapsode {
 
   async start(): Promise<void> {
     this.base = `http://127.0.0.1:${this.port}`;
-    this.child = spawn(process.execPath, [path.join(this.dir, 'dev.mjs'), path.join(this.dir, 'wrangler.toml'), String(this.port), this.state, ...(this.inspector ? [String(this.inspector)] : [])],
+    this.child = spawn(process.execPath, [path.join(HERE, 'dev.mjs'), path.join(this.dir, 'wrangler.toml'), String(this.port), this.state, ...(this.inspector ? [String(this.inspector)] : [])],
       { cwd: this.dir, env: this.env(), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     for (const s of [this.child.stdout!, this.child.stderr!]) s.on('data', (d) => { this.output = (this.output + String(d)).slice(-400_000); });
     for (let i = 0; i < 480; i++) {

@@ -10,7 +10,12 @@ import {
   pcloudDeleteFile, pcloudDeleteEmptyFolder,
 } from '../storage/pcloud';
 import { runScan, addBookByPath, reprobeItem, type ScanReport } from '../scanner/scan';
-import { getLibrary, listFolders, getFolderById, getAudioFiles, getItem, getBookMetadata, itemDeleteStatements } from '../db/library';
+import {
+  getLibrary, getLibraryOfAnyKind, listFolders, getFolderById, getAudioFiles, getItem, getBookMetadata, itemDeleteStatements,
+  listMusicLibraries, listMusicFolderRows, type LibraryFolderRow,
+} from '../db/library';
+import { ABS_LIBRARY_SQL, absFolderSql, isAbsLibrary, MUSIC } from '../lib/library-kind';
+import { tellMusicWorker } from '../lib/music-push';
 import { deleteItemHeldObjects } from '../lib/episode-holds';
 import { resolveLibraryScope, viewFilter, type LibraryViewRow } from '../db/library-views';
 import type { PodcastRow } from '../db/podcasts';
@@ -77,7 +82,7 @@ adminRoutes.get('/storage/status', async (c) => {
   const folders = await c.env.DB.prepare(
     `SELECT lf.*, l.name AS library_name
        FROM library_folders lf
-       JOIN libraries l ON l.id = lf.library_id
+       JOIN libraries l ON l.id = lf.library_id AND l.${ABS_LIBRARY_SQL}
       WHERE lf.tenant_id = ?
        ORDER BY lf.added_at ASC`,
   ).bind(tenantId).all<FolderWithLibName>();
@@ -147,7 +152,13 @@ adminRoutes.get('/storage/status', async (c) => {
     stats[r.library_id] = s;
   }
 
+  // Music libraries come under a key of their own and only when asked for.
+  // Pholia builds its Add screen's list of places to put a book from
+  // `folders`, and an upload or a grab must never be offered one of these.
+  const music = c.req.query('music') === '1' ? await musicStatus(c.env, tenantId) : null;
+
   return c.json({
+    ...(music ? { music } : {}),
     folders: folders.results.map((f) => ({
       id: f.id,
       libraryId: f.library_id,
@@ -182,6 +193,22 @@ adminRoutes.get('/storage/status', async (c) => {
   });
 });
 
+// The tenant's music libraries for /admin's Music card. `ready`: this
+// deployment has a music Worker to play them (the binding is optional).
+async function musicStatus(env: Env, tenantId: string) {
+  const [libs, folders] = await Promise.all([listMusicLibraries(env, tenantId), listMusicFolderRows(env, tenantId)]);
+  return {
+    ready: Boolean(env.RHAPSODE_MUSIC),
+    libraries: libs.map((l) => ({
+      id: l.id, name: l.name,
+      folders: folders.filter((f) => f.library_id === l.id).map((f) => ({
+        id: f.id, provider: f.provider, profileId: f.profile_id, label: storageLabelText(f as LibraryFolderRow),
+        config: redactSecrets(safeJson(f.config_json)),
+      })),
+    })),
+  };
+}
+
 // ─── Creating a library ─────────────────────────────────────────────────────
 //
 // Owner-only. Until podcasts (2026-10-06) libraries were only ever made by
@@ -189,17 +216,25 @@ adminRoutes.get('/storage/status', async (c) => {
 // is {profileId, rootPath} to put the library on a connected pCloud account,
 // or 'none' for a podcast library that only streams from the publishers.
 // /admin lists libraries by their folders, so one is always created with it.
+//
+// mediaType 'music' makes a library for the music Worker (src/music-bridge.ts),
+// which no audiobook app is ever shown (src/lib/library-kind.ts). Its storage
+// may be 'none' too, and then no folder is made: S3 and WebDAV are attached
+// afterwards, and /admin's Music card lists it with or without one.
 adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
   const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
   const tenantId = c.get('tenantId');
   const name = String(body['name'] ?? '').trim().slice(0, 80);
-  const mediaType = body['mediaType'] === 'podcast' ? 'podcast' : 'book';
+  const mediaType = body['mediaType'] === 'podcast' ? 'podcast' : body['mediaType'] === MUSIC ? MUSIC : 'book';
   if (!name) return c.json({ error: 'name required' }, 400);
   const storage = body['storage'];
   let provider: string;
   let config: string;
   let profileId: string | null = null;
-  if (storage === 'none') {
+  if (storage === 'none' && mediaType === MUSIC) {
+    provider = '';
+    config = '';
+  } else if (storage === 'none') {
     if (mediaType !== 'podcast') return c.json({ error: 'A book library needs storage' }, 400);
     provider = 'remote';
     config = '{}';
@@ -208,7 +243,7 @@ adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
     const profile = await c.env.DB.prepare(`SELECT id FROM oauth_profiles WHERE id = ? AND provider = 'pcloud' AND tenant_id = ?`)
       .bind(s['profileId'], tenantId).first<{ id: string }>();
     if (!profile) return c.json({ error: 'pCloud profile not found' }, 404);
-    const rootPath = '/' + String(s['rootPath'] ?? (mediaType === 'podcast' ? 'Podcasts' : 'Audiobooks')).trim().replace(/^\/+|\/+$/g, '');
+    const rootPath = '/' + String(s['rootPath'] ?? (mediaType === 'podcast' ? 'Podcasts' : mediaType === MUSIC ? 'Music' : 'Audiobooks')).trim().replace(/^\/+|\/+$/g, '');
     provider = 'pcloud_oauth';
     config = JSON.stringify({ rootPath });
     profileId = profile.id;
@@ -216,22 +251,44 @@ adminRoutes.post('/libraries', requireTenantOwner, async (c) => {
     return c.json({ error: "storage must be {profileId, rootPath} or 'none'" }, 400);
   }
   const now = Date.now();
-  const order = await c.env.DB.prepare('SELECT COALESCE(MAX(display_order), 0) AS m FROM libraries WHERE tenant_id = ?')
-    .bind(tenantId).first<{ m: number }>();
+  // Counted within its own kind: apps are sent display_order, so a music
+  // library must not move the number the next book library gets.
+  const order = await c.env.DB.prepare(
+    `SELECT COALESCE(MAX(display_order), 0) AS m FROM libraries WHERE tenant_id = ? AND ${mediaType === MUSIC ? `media_type = '${MUSIC}'` : ABS_LIBRARY_SQL}`,
+  ).bind(tenantId).first<{ m: number }>();
   const libraryId = 'lib-' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
   const folderId = crypto.randomUUID();
-  await c.env.DB.batch([
+  const stmts = [
     c.env.DB.prepare(
       `INSERT INTO libraries (id, name, display_order, media_type, icon, provider, settings, created_at, updated_at, tenant_id)
        VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)`,
-    ).bind(libraryId, name, (order?.m ?? 0) + 10, mediaType, mediaType === 'podcast' ? 'podcast' : 'audiobookshelf',
-      mediaType === 'podcast' ? 'itunes' : 'audible', now, now, tenantId),
-    c.env.DB.prepare(
-      `INSERT INTO library_folders (id, library_id, tenant_id, filedn_base_url, added_at, provider, config_json, profile_id)
-       VALUES (?, ?, ?, '', ?, ?, ?, ?)`,
-    ).bind(folderId, libraryId, tenantId, now, provider, config, profileId),
-  ]);
+    ).bind(libraryId, name, (order?.m ?? 0) + 10, mediaType, mediaType === 'podcast' ? 'podcast' : mediaType === MUSIC ? MUSIC : 'audiobookshelf',
+      mediaType === 'podcast' ? 'itunes' : mediaType === MUSIC ? 'none' : 'audible', now, now, tenantId),
+  ];
+  if (!provider) {
+    await c.env.DB.batch(stmts);
+    return c.json({ libraryId, folderId: null });
+  }
+  stmts.push(c.env.DB.prepare(
+    `INSERT INTO library_folders (id, library_id, tenant_id, filedn_base_url, added_at, provider, config_json, profile_id)
+     VALUES (?, ?, ?, '', ?, ?, ?, ?)`,
+  ).bind(folderId, libraryId, tenantId, now, provider, config, profileId));
+  await c.env.DB.batch(stmts);
   return c.json({ libraryId, folderId });
+});
+
+// Take a music library away again, with its storage connections. Music only:
+// a book library holds people's listening progress and is never deleted in
+// one call. Nothing on the storage is touched.
+adminRoutes.delete('/music/libraries/:id', requireTenantOwner, async (c) => {
+  const tenantId = c.get('tenantId');
+  const lib = await getLibraryOfAnyKind(c.env, c.req.param('id'), tenantId);
+  if (!lib || isAbsLibrary(lib)) return c.json({ error: 'Music library not found' }, 404);
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM library_folders WHERE library_id = ? AND tenant_id = ?').bind(lib.id, tenantId),
+    c.env.DB.prepare(`DELETE FROM libraries WHERE id = ? AND tenant_id = ? AND media_type = '${MUSIC}'`).bind(lib.id, tenantId),
+  ]);
+  return c.body(null, 204);
 });
 
 // ─── Podcasts (owner/member overview for /admin) ────────────────────────────
@@ -417,7 +474,8 @@ adminRoutes.post('/storage/browse', requireTenantOwner, async (c) => {
   }
 
   const dirs = entries.filter((e) => e.isDir).map((e) => e.relPath.split('/').pop() ?? e.relPath).sort((a, b) => a.localeCompare(b));
-  const audioFiles = entries.filter((e) => !e.isDir && isAudiobookFile(e.relPath)).length;
+  const isAudio = body['purpose'] === MUSIC ? (p: string) => /\.(flac|mp3|m4a|ogg|oga|opus)$/i.test(p) : isAudiobookFile;
+  const audioFiles = entries.filter((e) => !e.isDir && isAudio(e.relPath)).length;
   return c.json({ path, dirs, audioFiles, files: entries.filter((e) => !e.isDir).length });
 });
 
@@ -467,6 +525,7 @@ adminRoutes.delete('/members/:userId', requireTenantOwner, async (c) => {
   if (!m) return c.json({ error: 'Not a member of this tenant' }, 404);
   if (m.role === 'owner') return c.json({ error: 'Cannot remove an owner' }, 400);
   await removeMember(c.env, tenantId, target);
+  tellMusicWorker(c.env, c.executionCtx, target);
   return c.body(null, 204);
 });
 
@@ -573,15 +632,21 @@ adminRoutes.post('/storage/folder/pcloud', requireTenantOwner, async (c) => {
     return c.json({ error: 'libraryId and profileId required' }, 400);
   }
   const tenantId = c.get('tenantId');
-  const lib = await getLibrary(c.env, libraryId, tenantId);
+  const lib = await getLibraryOfAnyKind(c.env, libraryId, tenantId);
   if (!lib) return c.json({ error: 'Library not found' }, 404);
   const profile = await c.env.DB.prepare(
     `SELECT id FROM oauth_profiles WHERE id = ? AND provider = 'pcloud' AND tenant_id = ?`,
   ).bind(profileId, tenantId).first<{ id: string }>();
   if (!profile) return c.json({ error: 'Profile not found' }, 404);
 
-  const folders = await listFolders(c.env, libraryId, tenantId);
   const config = JSON.stringify({ rootPath });
+  // A music library may read several pCloud folders, so attaching adds one;
+  // it never re-points the first.
+  if (!isAbsLibrary(lib)) {
+    return upsertFolderProvider(c.env, libraryId, tenantId, 'pcloud_oauth', config, profileId);
+  }
+
+  const folders = await listFolders(c.env, libraryId, tenantId);
   const now = Date.now();
 
   if (folders.length === 0) {
@@ -621,7 +686,7 @@ adminRoutes.post('/storage/folder/s3', requireTenantOwner, async (c) => {
     return c.json({ error: 'libraryId, endpoint, bucket, accessKeyId, secretAccessKey required' }, 400);
   }
   const tenantId = c.get('tenantId');
-  if (!await getLibrary(c.env, libraryId, tenantId)) return c.json({ error: 'Library not found' }, 404);
+  if (!await getLibraryOfAnyKind(c.env, libraryId, tenantId)) return c.json({ error: 'Library not found' }, 404);
   const config = JSON.stringify({ endpoint, bucket, region, prefix, accessKeyId, secretAccessKey });
   return upsertFolderProvider(c.env, libraryId, tenantId, 's3', config, null);
 });
@@ -643,7 +708,7 @@ adminRoutes.post('/storage/folder/webdav', requireTenantOwner, async (c) => {
   try { baseUrl = normalizeWebdavBaseUrl(String(body['baseUrl'])); }
   catch (e) { return c.json({ error: (e as Error).message }, 400); }
   const tenantId = c.get('tenantId');
-  if (!await getLibrary(c.env, libraryId, tenantId)) return c.json({ error: 'Library not found' }, 404);
+  if (!await getLibraryOfAnyKind(c.env, libraryId, tenantId)) return c.json({ error: 'Library not found' }, 404);
   const config = JSON.stringify({ baseUrl, username, password, rootPath });
   return upsertFolderProvider(c.env, libraryId, tenantId, 'webdav', config, null);
 });
@@ -1636,7 +1701,8 @@ adminRoutes.get('/users', requireInstanceOwner, async (c) => {
     `SELECT lf.tenant_id, lf.provider, lf.config_json, lf.filedn_base_url,
             op.account_label AS profile_label
        FROM library_folders lf
-       LEFT JOIN oauth_profiles op ON op.id = lf.profile_id`,
+       LEFT JOIN oauth_profiles op ON op.id = lf.profile_id
+      WHERE ${absFolderSql('lf')}`,
   ).all<{ tenant_id: string; provider: string; config_json: string; filedn_base_url: string | null; profile_label: string | null }>();
 
   const books = await c.env.DB.prepare(
@@ -1704,6 +1770,7 @@ adminRoutes.post('/users/:id/lock', requireInstanceOwner, async (c) => {
   const u = await c.env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first<{ id: string }>();
   if (!u) return c.json({ error: 'User not found' }, 404);
   await c.env.DB.prepare('UPDATE users SET is_locked = 1 WHERE id = ?').bind(userId).run();
+  tellMusicWorker(c.env, c.executionCtx, userId);
   return c.json({ ok: true, isLocked: true });
 });
 
@@ -1712,6 +1779,7 @@ adminRoutes.post('/users/:id/unlock', requireInstanceOwner, async (c) => {
   const u = await c.env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(userId).first<{ id: string }>();
   if (!u) return c.json({ error: 'User not found' }, 404);
   await c.env.DB.prepare('UPDATE users SET is_locked = 0 WHERE id = ?').bind(userId).run();
+  tellMusicWorker(c.env, c.executionCtx, userId);
   return c.json({ ok: true, isLocked: false });
 });
 

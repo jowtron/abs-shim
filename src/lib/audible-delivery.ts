@@ -26,6 +26,7 @@ import { WebDAVAdapter } from '../storage/webdav';
 import { StorageWriteError, type StoredFile } from '../storage/adapter';
 import { addBookByPath } from '../scanner/scan';
 import { recordBookAsins } from './book-asins';
+import { absFolderSql } from './library-kind';
 
 const enc = new TextEncoder();
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -148,7 +149,7 @@ export async function deliveryFolder(env: Env, tenantId: string, libraryId: stri
   Promise<{ id: string; provider: string } | null> {
   const rows = (await env.DB.prepare(
     `SELECT id, provider FROM library_folders
-      WHERE library_id = ? AND tenant_id = ? AND provider IN ('pcloud_oauth', 's3', 'webdav')
+      WHERE library_id = ? AND tenant_id = ? AND provider IN ('pcloud_oauth', 's3', 'webdav') AND ${absFolderSql()}
       ORDER BY CASE provider WHEN 'pcloud_oauth' THEN 0 WHEN 's3' THEN 1 ELSE 2 END, added_at ASC`,
   ).bind(libraryId, tenantId).all<{ id: string; provider: string }>()).results;
   if (folderId) return rows.find((r) => r.id === folderId) ?? null;

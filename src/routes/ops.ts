@@ -10,6 +10,7 @@ import type { Env } from '../types';
 import { requireOpsAccess } from '../ops/access';
 import { SERVER_VERSION } from '../lib/server-settings';
 import { redactSecrets, safeJson } from '../lib/redact';
+import { ABS_LIBRARY_SQL, absFolderSql } from '../lib/library-kind';
 
 export const opsRoutes = new Hono<{ Bindings: Env }>();
 
@@ -24,15 +25,15 @@ opsRoutes.get('/stats', async (c) => {
     folders, recentUsers,
   ] = await Promise.all([
     db.prepare('SELECT COUNT(*) AS n FROM users').first<{ n: number }>(),
-    db.prepare('SELECT COUNT(*) AS n FROM libraries').first<{ n: number }>(),
+    db.prepare(`SELECT COUNT(*) AS n FROM libraries WHERE ${ABS_LIBRARY_SQL}`).first<{ n: number }>(),
     db.prepare('SELECT COUNT(*) AS n FROM library_items WHERE is_missing = 0').first<{ n: number }>(),
     db.prepare('SELECT COALESCE(SUM(size_bytes),0) AS bytes, COALESCE(SUM(duration_seconds),0) AS secs FROM audio_files').first<{ bytes: number; secs: number }>(),
     db.prepare('SELECT type, COUNT(*) AS n FROM users GROUP BY type').all<{ type: string; n: number }>(),
-    db.prepare("SELECT COALESCE(provider,'public_url') AS provider, COUNT(*) AS n FROM library_folders GROUP BY provider").all<{ provider: string; n: number }>(),
+    db.prepare(`SELECT COALESCE(provider,'public_url') AS provider, COUNT(*) AS n FROM library_folders WHERE ${absFolderSql()} GROUP BY provider`).all<{ provider: string; n: number }>(),
     db.prepare('SELECT provider, COUNT(*) AS n FROM oauth_profiles GROUP BY provider').all<{ provider: string; n: number }>(),
     db.prepare(
       `SELECT lf.id, lf.provider, lf.config_json, lf.filedn_base_url, l.name AS library_name
-         FROM library_folders lf JOIN libraries l ON l.id = lf.library_id
+         FROM library_folders lf JOIN libraries l ON l.id = lf.library_id AND l.${ABS_LIBRARY_SQL}
         ORDER BY lf.added_at ASC`,
     ).all<{ id: string; provider: string | null; config_json: string | null; filedn_base_url: string | null; library_name: string }>(),
     db.prepare('SELECT id, username, email, type, created_at, last_seen FROM users ORDER BY created_at DESC LIMIT 100').all<{ id: string; username: string; email: string | null; type: string; created_at: number; last_seen: number | null }>(),
