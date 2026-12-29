@@ -28,6 +28,7 @@ import { pushRoutes } from './routes/push';
 import { analysisRoutes } from './routes/analysis';
 import { librivoxRoutes } from './routes/librivox';
 import { isLibrivox, pruneLibrivox, streamLibrivox } from './lib/librivox';
+import { runLibrivoxCatalogueTick } from './lib/librivox-catalogue';
 import { capabilitiesRoutes } from './routes/capabilities';
 import { cleanPushLog } from './lib/push';
 import { runPodcastTick } from './lib/podcasts';
@@ -939,6 +940,11 @@ export default {
       pruneLibrivox(env)
         .then((log) => { if (log.length) console.log('[librivox] ' + log.join(' | ')); })
         .catch((e: Error) => console.error('[librivox] prune failed: ' + e.message)),
+    );
+    ctx.waitUntil(
+      runLibrivoxCatalogueTick(env)
+        .then((log) => { if (log.length) console.log('[librivox] catalogue: ' + log.join(' | ')); })
+        .catch((e: Error) => console.error('[librivox] catalogue failed: ' + e.message)),
     );
     // A node that stopped reporting on rclone's pCloud token is as quiet as
     // a revoked one.

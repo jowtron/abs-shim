@@ -9,7 +9,8 @@ import { wharfConfigured } from '../lib/wharf';
 //
 // Player capabilities only. Nothing about acquiring books (AudioBookBay,
 // debrid, storage, uploads) may ever be added: the app must not know those
-// exist. The web UIs' own probe is GET /api/admin/abb/settings.
+// exist. The web UIs' own probe is GET /api/admin/abb/settings. LibriVox is
+// not that: public-domain recordings, streamed, as the podcast directory is.
 export const capabilitiesRoutes = new Hono<{ Bindings: Env; Variables: AuthVars }>();
 
 capabilitiesRoutes.get('/', requireAuth, async (c) => {
@@ -33,6 +34,9 @@ capabilitiesRoutes.get('/', requireAuth, async (c) => {
       // recent-episodes?played=1, and numEpisodesIncomplete on a list of shows.
       playedEpisodes: true,
     },
+    // /api/librivox: free audiobooks to search, browse and hear (docs/LIBRIVOX.md).
+    // Who may add one to a library, each book says itself (librivox.canKeep).
+    librivox: { search: true, browse: true },
     notifications: { apns: false },
   });
 });

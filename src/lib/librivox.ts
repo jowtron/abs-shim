@@ -4,6 +4,7 @@ import { CHUNK_SIZE, chunkKey, tryServeByteRange, warmByteChunk } from '../stora
 import { headFromRow, streamRemoteAudio } from '../storage/resolve';
 import type { LibraryFolderRow } from '../db/library';
 import { EPISODE_AUDIO_UA } from './podcast-shapes';
+import { coverOf, peopleOf, type LibrivoxPerson, type LibrivoxResult } from './librivox-catalogue';
 
 // LibriVox: free public-domain audiobooks, held at archive.org. Searching asks
 // archive.org; opening a result stores it as an ordinary book whose files are
@@ -60,6 +61,8 @@ export function languageName(v: unknown): string {
   try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? s; } catch { return s; }
 }
 
+// archive.org's own search: for what LibriVox's catalogue doesn't have, and
+// until it has been read the first time (librivox-catalogue.ts).
 // Every word has to be in the title or the author; the last may be unfinished.
 export function searchQuery(q: string): string | null {
   const words = q.toLowerCase().normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 10);
@@ -70,9 +73,7 @@ export function searchQuery(q: string): string | null {
   return ['collection:librivoxaudio', ...use.map((w, i) => `(${has(w)}${i === use.length - 1 && w.length > 2 ? ` OR ${has(w + '*')}` : ''})`)].join(' AND ');
 }
 
-export type LibrivoxResult = { identifier: string; title: string; author: string; language: string; duration: number; cover: string };
-
-export async function searchLibrivox(q: string): Promise<LibrivoxResult[]> {
+export async function searchArchive(q: string): Promise<LibrivoxResult[]> {
   const query = searchQuery(q);
   if (!query) return [];
   const u = new URL('https://archive.org/advancedsearch.php');
@@ -84,9 +85,9 @@ export async function searchLibrivox(q: string): Promise<LibrivoxResult[]> {
   const d = await ask<{ response?: { docs?: Record<string, unknown>[] } }>(u.toString(), 86_400);
   // No running time: a collection of cover pictures, or of other files.
   return (d.response?.docs ?? []).filter((x) => seconds(x['runtime']) > 0).map((x) => ({
-    identifier: first(x['identifier']), title: first(x['title']) || 'Untitled', author: all(x['creator']),
+    identifier: first(x['identifier']), title: first(x['title']) || 'Untitled', author: all(x['creator']), reader: '',
     language: languageName(x['language']), duration: seconds(x['runtime']),
-    cover: `https://archive.org/services/img/${encodeURIComponent(first(x['identifier']))}`,
+    cover: coverOf(first(x['identifier'])),
   }));
 }
 
@@ -131,7 +132,7 @@ export function readRecord(rec: IaRecord): Recording | null {
     title: first(m['title']) || 'Untitled', author: all(m['creator']) || 'Unknown',
     narrator: reader && !/^librivox volunteers$/i.test(reader) ? reader : 'LibriVox volunteers',
     description, language: languageName(m['language']), year: year > 1900 ? year : null,
-    cover: pic ? fileUrl(id, pic.name) : `https://archive.org/services/img/${encodeURIComponent(id)}`,
+    cover: pic ? fileUrl(id, pic.name) : coverOf(id),
     files: chapters,
   };
 }
@@ -151,6 +152,9 @@ export async function openLibrivox(env: Env, tenantId: string, identifier: strin
   }
   const rec = readRecord(await ask<IaRecord>(`https://archive.org/metadata/${identifier}`, 3600));
   if (!rec) throw new LibrivoxError(404, 'This recording has no chapters that can be played');
+  // The catalogue knows who read it; the page's text only sometimes says.
+  const readers = (await peopleOf(env, identifier)).readers;
+  if (readers.length) rec.narrator = readers.map((r) => r.name).join(', ');
 
   const now = Date.now(), lib = hiddenLibraryId(tenantId), folder = librivoxFolderId(tenantId), id = `lv-${crypto.randomUUID().slice(0, 13)}`;
   let at = 0;
@@ -201,9 +205,10 @@ export async function keepLibrivox(env: Env, tenantId: string, itemId: string, l
   return to;
 }
 
-export async function librivoxInfo(env: Env, itemId: string): Promise<{ identifier: string; kept: boolean; pageUrl: string } | null> {
+export type LibrivoxInfo = { identifier: string; kept: boolean; pageUrl: string; authors: LibrivoxPerson[]; readers: LibrivoxPerson[] };
+export async function librivoxInfo(env: Env, itemId: string): Promise<LibrivoxInfo | null> {
   const r = await env.DB.prepare('SELECT identifier, kept_at FROM librivox_books WHERE library_item_id = ?').bind(itemId).first<{ identifier: string; kept_at: number | null }>();
-  return r && { identifier: r.identifier, kept: r.kept_at !== null, pageUrl: `https://archive.org/details/${r.identifier}` };
+  return r && { identifier: r.identifier, kept: r.kept_at !== null, pageUrl: `https://archive.org/details/${r.identifier}`, ...await peopleOf(env, r.identifier) };
 }
 
 // Books the caller has started and nobody added to a library: they join

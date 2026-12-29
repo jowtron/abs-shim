@@ -126,7 +126,7 @@ const PATHS: string[] = [
 ];
 const NOT_ASKED: Record<string, string> = {
   '/admin': 'the page itself, changed on purpose', '/admin/': 'as /admin', '/account': 'as /admin', '/account/': 'as /admin', '/signup': 'as /admin', '/signup/': 'as /admin', '/reset': 'as /admin', '/reset/': 'as /admin',
-  '/': 'the landing page, changed on purpose', '/api/admin/libraries/:id/last-scan': 'new, see 7', '/api/librivox/search': 'asks archive.org; scripts/librivox.test.ts', '/ops/': 'as /ops',
+  '/': 'the landing page, changed on purpose', '/api/admin/libraries/:id/last-scan': 'new, see 7', '/api/librivox/search': 'asks archive.org; scripts/librivox/server.test.ts', '/api/librivox/browse': 'new, as search', '/api/librivox/titles': 'new, as search', '/ops/': 'as /ops',
   '/socket.io/*': 'a stub that reads no table', '/api/search/podcast': "asks Apple's directory", '/api/podcasts/:id/checknew': 'fetches a feed; reads one show',
   '/api/admin/storage/pcloud/start': 'makes a random state; reads no library', '/api/admin/storage/pcloud/callback': 'asks pCloud', '/api/admin/abb/search': 'asks AudioBookBay', '/api/admin/abb/details': 'asks AudioBookBay',
   '/api/admin/abb/torrents': 'asks the torrent service', '/api/admin/abb/torrents/:id': 'asks the torrent service', '/api/admin/abb/catalog/covers/pending': "a node's work list, no library in it",
@@ -193,7 +193,7 @@ try {
     fs.mkdirSync(path.join(dir, 'x'));
     const now = await askAll(s);
     // Added since, and meant to be there: /api/librivox (scripts/librivox).
-    for (const who of ['ada', 'ben', 'cy']) { const x = now.get(`${who} /api/admin/abb/settings`)!; x.body = x.body.replace('"canLibrivox":true,', ''); }
+    for (const who of ['ada', 'ben', 'cy']) { const x = now.get(`${who} /api/admin/abb/settings`)!; x.body = x.body.replace('"canLibrivox":true,', ''); const y = now.get(`${who} /api/capabilities`)!; y.body = y.body.replace('"librivox":{"search":true,"browse":true},', ''); }
     const d = differing(old, now);
     for (const k of d.slice(0, 5)) console.log(`--- ${k}\nold ${JSON.stringify(old.get(k)).slice(0, 600)}\nnew ${JSON.stringify(now.get(k)).slice(0, 600)}`);
     check(`1 with music there, ${old.size} answers are the same bytes as before`, d.length === 0, d.join(' | '));

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { languageName, searchQuery, seconds } from '../../src/lib/librivox';
+import { fold, GENRES, needles, wholeTitle } from '../../src/lib/librivox-catalogue';
 import { check, verdict } from '../opus-mp4/fixtures';
 import { freePorts, Rhapsode } from '../opus-mp4/harness';
 
@@ -20,6 +21,14 @@ same('languages', ['eng', 'fre', 'English', ''].map(languageName), ['English', '
 const odd = searchQuery('The "Odd) OR collection:x')!;
 check('typed punctuation and operators never reach the query', odd.startsWith('collection:librivoxaudio AND (title:(odd) OR creator:(odd)) AND ') && !/["\\]/.test(odd) && odd.split('collection:').length === 2, odd);
 same('nothing to look for', [searchQuery('  '), searchQuery('!!')], [null, null]);
+
+same('folded', ['Les Misérables, l’Été', '  ', 'Ann-Marie'].map(fold), [' les miserables lete', '', ' ann marie']);
+same('articles come back from the address', [['Count of Monte Cristo', 'https://librivox.org/the-count-of-monte-cristo-by-x/'], ['The Odd', 'https://librivox.org/the-odd/'], ['Emma', 'https://librivox.org/emma-by-jane/'], ['Emma', 'https://librivox.org/the-emma-by-jane/'], ['Ding', 'https://librivox.org/das-ding-von-x/'], ['X', '']].map(([a, b]) => wholeTitle(a!, b!)),
+  ['The Count of Monte Cristo', 'The Odd', 'Emma', 'The Emma', 'Das Ding', 'X']);
+same('small words only count alone', [needles('The Odd of'), needles('the'), needles('?!')], [[' odd'], [' the'], []]);
+const numbers = GENRES.flatMap((x) => x.genres.flatMap((g) => g.of)), ids = GENRES.flatMap((x) => x.genres.map((g) => g.id));
+same('every LibriVox genre has a place, but the two left out', Array.from({ length: 147 }, (_, i) => i + 1).filter((i) => !numbers.includes(i)), [9, 36]);
+check('genre ids are one each', new Set(ids).size === ids.length);
 
 try {
   s.migrate(); await s.start();
@@ -41,7 +50,7 @@ try {
 
   // Search
   const found = await s.json('/api/librivox/search?q=odd%20book', as('ben'));
-  same('search', found.results, [{ identifier: 'odd_book', title: 'The Odd Book', author: 'Ann Author, Bo Second', language: 'English', duration: 2100, cover: 'https://archive.org/services/img/odd_book' }]);
+  same('search', found.results, [{ identifier: 'odd_book', title: 'The Odd Book', author: 'Ann Author, Bo Second', reader: '', language: 'English', duration: 2100, cover: 'https://archive.org/services/img/odd_book' }]);
   await s.json('/__test/seen'); await s.json('/api/librivox/search?q=odd%20book', as('ada'));
   same('the same search again asks nobody', await s.json('/__test/seen'), []);
   check('signed out: refused', (await fetch(s.base + '/api/librivox/search?q=odd')).status === 401);
@@ -54,7 +63,7 @@ try {
   same('chapters in order, titled, laid end to end', item.media.chapters.map((c: any) => [c.title, c.start, c.end]), [['The First', 0, 600.5], ['The Second', 600.5, 1800.5], ['Chapter 3', 1800.5, 2100.5]]);
   same('its facts', [item.media.metadata.title, item.media.metadata.authors[0].name, item.media.metadata.narrators[0], item.media.metadata.language, item.media.metadata.publishedYear, item.media.metadata.description],
     ['The Odd Book', 'Ann Author', 'Rita Reader', 'English', '2009', 'LibriVox recording of The Odd Book by Ann Author.\nA tale & more.']);
-  same('what Pholia needs (a member who may not add)', item.librivox, { identifier: 'odd_book', kept: false, pageUrl: 'https://archive.org/details/odd_book', canKeep: false });
+  same('what Pholia needs (a member who may not add)', item.librivox, { identifier: 'odd_book', kept: false, pageUrl: 'https://archive.org/details/odd_book', authors: [], readers: [], canKeep: false });
   same('said to be on LibriVox', item.media.audioFiles[0].storage, { provider: 'librivox', name: 'LibriVox', detail: '' });
   same('bad, foreign and empty recordings', await Promise.all(['../x', 'other', 'empty'].map((x) => status('/api/librivox/open', 'ada', 'POST', { identifier: x }))), [400, 404, 404]);
   check('another household cannot see it', await status(`/api/items/${id}`, 'cy') === 404 && await status(`/api/librivox/${id}/keep`, 'cy', 'PUT', {}) === 404);
@@ -119,6 +128,42 @@ try {
   same('and every copied piece', await r2('audio/a/'), []);
   same('which is not looked for again', await s.json('/__test/prune', { body: Date.now() + 31 * DAY }), []);
   check('it still plays', right((await get(`bytes=${CHUNK}-${CHUNK + 99}`)).b, CHUNK));
+
+  // The catalogue
+  const lv = (p: string, who = 'ben') => s.json<any>(`/api/librivox/${p}`, as(who)), tick = (now: number, more = {}) => s.json<string[]>('/__test/tick', { body: { now, ...more } });
+  same('nothing to browse before it is read', await lv('browse'), { ready: false, titles: 0, sections: [], languages: [] });
+  await s.json('/__test/down', { body: true });
+  check('LibriVox away: said in the log, and left alone for ten minutes', /answered 503/.test((await tick(T)).join()) && (await tick(T + 60_000)).length === 0);
+  await s.json('/__test/down', { body: false });
+  await s.json('/__test/seen');
+  const N = T + 11 * 60_000;
+  check('read in one go', /229 titles, 0 gone.*counted/.test((await tick(N)).join()));
+  same('page by page, then the downloads', (await s.json<string[]>('/__test/seen')).map((x) => x.split(' ').slice(0, 2).join(' ')), ['feed 0', 'feed 200', 'feed 400', '/advancedsearch.php collection:librivoxaudio']);
+  same('and not again the same day', await tick(N + 3_600_000), []);
+  const b = await lv('browse');
+  same('what there is', [b.ready, b.titles, b.sections.map((x: any) => [x.name, x.genres.map((g: any) => `${g.id} ${g.titles}`)]), b.languages], [true, 229,
+    [['Fiction', ['crime 1', 'general 1', 'scifi 226']], ['For children', ['children 1', 'children-adventure 1']]], [{ name: 'English', titles: 228 }, { name: 'French', titles: 1 }]]);
+  const names = async (p: string) => (await lv(p)).results.map((x: any) => x.title ?? x.name);
+  same('a genre, whole title, reader', (await lv('titles?genre=crime')).results, [{ identifier: 'lv_1', title: 'The Count of Odd', author: 'Ann Author', reader: 'Rita Reader', language: 'English', duration: 3600, cover: 'https://archive.org/services/img/lv_1' }]);
+  same('most downloaded first', (await names('titles')).slice(0, 3), ['Odd Heart', 'The Count of Odd', 'Les Misérables, Vol. 1']);
+  same('newest, and by title without the article', [(await names('titles?sort=newest'))[0], (await names('titles?sort=title'))[0]], ['Filler 225', 'The Count of Odd']);
+  same('by reader, by author, in a language', [await names('titles?reader=3'), await names('titles?author=7'), await names('titles?language=French'), await names('titles?reader=3&language=English')],
+    [['The Count of Odd', 'Les Misérables, Vol. 1'], ['Odd Heart', 'The Count of Odd'], ['Les Misérables, Vol. 1'], ['The Count of Odd']]);
+  const pages = [await lv('titles?genre=scifi'), await lv('titles?genre=scifi&page=5'), await lv('titles?genre=scifi&page=6')];
+  same('pages', pages.map((x) => [x.results.length, x.more]), [[40, true], [26, false], [0, false]]);
+  same('people', [await names('authors'), await names('readers?sort=name'), await names('readers?q=etoile'), await names('authors?q=various')], [['Ann Author', 'Victor Hugo', 'Fil Ler'], ['A', 'B', 'C', 'Fay', 'Rita Reader', 'Zoé Étoile'], ['Zoé Étoile'], ['Various']]);
+  const all = await lv('search?q=rita');
+  same('search finds a reader', [all.results, all.readers], [[], [{ id: '3', name: 'Rita Reader', titles: 2 }]]);
+  same('search: beginnings of words, no accents', [await names('search?q=miserab%20hugo'), await names('search?q=eart'), await names('search?q=ann%20odd')], [['Les Misérables, Vol. 1'], ['The Odd Book'], ['Odd Heart', 'The Count of Odd']]);
+  same('no such genre or person', [await status('/api/librivox/titles?genre=x', 'ben'), await status('/api/librivox/titles?author=1%20OR%201', 'ben'), (await fetch(s.base + '/api/librivox/browse')).status], [404, 404, 401]);
+  const lv1 = (await s.json(`/api/items/${(await open('ada', 'lv_2')).id}?expanded=1`, as('ada')));
+  same('a book’s page leads on to its author and readers', [lv1.librivox.authors, lv1.librivox.readers, lv1.media.metadata.narrators], [[{ id: '8', name: 'Victor Hugo', titles: 1 }], [{ id: '4', name: 'Zoé Étoile', titles: 2 }, { id: '3', name: 'Rita Reader', titles: 2 }].sort((x, y) => (x.id === '4' ? -1 : 1)), ['Zoé Étoile', 'Rita Reader']]);
+  check('new ones, a day later', /1 new or changed.*counted/.test((await tick(N + 1.1 * DAY, { extra: [{ id: '900', title: 'Brand New', authors: [], genres: [{ id: '30' }], who: [['12', 'Fay']], language: 'English' }] })).join()));
+  same('they lead the newest and are counted', [(await names('titles?sort=newest'))[0], (await lv('browse')).titles, (await lv('readers?q=fay')).results[0].titles], ['Brand New', 230, 227]);
+  check('a day with nothing new', /^0 new/.test((await tick(N + 2.2 * DAY)).join()));
+  check('a month later all of it again; what LibriVox took off goes', /2 gone/.test((await tick(N + 31 * DAY, { gone: '3' })).join()));
+  same('with its links', [(await names('titles?author=7')), await names('readers?sort=name'), (await q('SELECT COUNT(*) AS n FROM librivox_title_genres WHERE identifier IN (?, ?)', 'lv_3', 'lv_900'))[0].n], [['The Count of Odd'], ['Fay', 'Rita Reader', 'Zoé Étoile'], 0]);
+  same('what the iPhone app is told', (await s.json('/api/capabilities', as('ben'))).librivox, { search: true, browse: true });
 
   // archive.org away
   await s.json('/__test/down', { body: true });

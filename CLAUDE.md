@@ -283,7 +283,7 @@ Rules that keep it working:
 
 ## LibriVox (2026-12-29)
 
-Free audiobooks searched from Pholia and streamed from archive.org; read `docs/LIBRIVOX.md` before touching `src/lib/librivox.ts` or anything that lists libraries. An opened book is an ordinary item in a hidden library per household (`lvx-<tenant>`, `provider = 'librivox'`); "Add to library" changes only its `library_id`. **New SQL that lists `libraries` or `library_folders` must leave out `provider = 'librivox'`** (`LISTED_LIBRARY_SQL`). Test: `npx tsx scripts/librivox/server.test.ts`.
+Free audiobooks found in Pholia and streamed from archive.org; read `docs/LIBRIVOX.md` before touching `src/lib/librivox*.ts` or anything that lists libraries. Search and browsing (genre, author, reader) use our own copy of LibriVox's catalogue, `librivox_titles` and its neighbours (migration 0044), which the cron reads monthly and tops up daily. An opened book is an ordinary item in a hidden library per household (`lvx-<tenant>`, `provider = 'librivox'`); "Add to library" changes only its `library_id`. **New SQL that lists `libraries` or `library_folders` must leave out `provider = 'librivox'`** (`LISTED_LIBRARY_SQL`). Test: `npx tsx scripts/librivox/server.test.ts`.
 
 ## Music libraries (live since 2026-12-28)
 
