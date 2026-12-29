@@ -10,6 +10,7 @@ import { probeOgg } from '../prober/ogg';
 import { probeWebm } from '../prober/webm';
 import { probeMp3 } from '../prober/mp3';
 import { resolveItemIdFromUuid } from '../lib/ids';
+import { acquireAllowed } from '../lib/acquire';
 import { findCatalogCover } from '../lib/cover-from-catalog';
 import { insertListeningSession } from '../db/sessions';
 import { getProgress, progressForShows, progressToAbs } from '../db/progress';
@@ -156,8 +157,11 @@ itemRoutes.get('/:id/cover', async (c) => {
   // no APIC frame that is the only cover the book has ever had. Cached in
   // both tiers below exactly like an embedded one, so this costs a catalogue
   // lookup once per book, not per view. ("Warm cover cache" in /admin does
-  // the same thing for the whole library up front.)
+  // the same thing for the whole library up front.) Only for a household with
+  // the AudioBookBay switch; the placeholder isn't kept, so switching it on
+  // shows within minutes.
   if (!cover) {
+    if (!(await acquireAllowed(c.env, trow.tenant_id))) return placeholderImage();
     const meta = await getBookMetadata(c.env, id, c.get('tenantId'));
     const fromCatalog = await findCatalogCover(c.env, { title: meta?.title ?? null, author: meta?.author_name ?? null });
     if (!fromCatalog) return c.json({ error: 'No embedded cover, and no matching AudioBookBay listing' }, 404);

@@ -29,6 +29,7 @@ import { resolveProbeUrl } from '../storage/resolve';
 import { getAdapter, type OAuthProfileRow } from '../storage/factory';
 import { loadPcloudFolder, joinPcloudPath } from '../storage/pcloud-folder';
 import { AUDIBLE_ALLOWED_KEY } from '../lib/audible-delivery';
+import { ABB_ALLOWED_KEY, acquireAllowed } from '../lib/acquire';
 import { S3Adapter } from '../storage/s3';
 import { WebDAVAdapter, normalizeWebdavBaseUrl } from '../storage/webdav';
 import { PcloudOAuthAdapter } from '../storage/pcloud';
@@ -1584,6 +1585,7 @@ adminRoutes.post('/covers/warm', async (c) => {
 
   let warmed = 0, skipped = 0, failed = 0, fromCatalogCount = 0;
   const errors: { id: string; reason: string }[] = [];
+  const mayBorrow = await acquireAllowed(c.env, c.get('tenantId'));
 
   for (const id of ids) {
     const r2Key = `covers/${id}`;
@@ -1607,7 +1609,9 @@ adminRoutes.post('/covers/warm', async (c) => {
         : (await probeM4b(probeUrl.url, probeUrl.headers)).cover;
       if (!cover) {
         // Nothing embedded — borrow the AudioBookBay listing's artwork,
-        // which is the only cover these releases ever had.
+        // which is the only cover these releases ever had. Only with the
+        // household's AudioBookBay switch.
+        if (!mayBorrow) { failed++; errors.push({ id, reason: 'no embedded cover' }); continue; }
         const meta = await getBookMetadata(c.env, id, c.get('tenantId'));
         const fromCatalog = await findCatalogCover(c.env, { title: meta?.title ?? null, author: meta?.author_name ?? null });
         if (!fromCatalog) { failed++; errors.push({ id, reason: 'no embedded cover, and no catalogue match' }); continue; }
@@ -1791,11 +1795,12 @@ adminRoutes.get('/users', requireInstanceOwner, async (c) => {
   }
   const bookByTenant: Record<string, number> = {};
   for (const b of books.results) bookByTenant[b.tenant_id] = b.book_count ?? 0;
-  // Libraries the instance owner has let use the Audible importer (his own
-  // always can; src/lib/audible-delivery.ts).
-  const audibleOn = new Set((await c.env.DB.prepare(
+  // Libraries the instance owner has let use the Audible importer, and
+  // AudioBookBay (his own always can; src/lib/audible-delivery.ts, acquire.ts).
+  const switchedOn = async (key: string) => new Set((await c.env.DB.prepare(
     `SELECT tenant_id FROM tenant_settings WHERE key = ? AND value = '1'`,
-  ).bind(AUDIBLE_ALLOWED_KEY).all<{ tenant_id: string }>()).results.map((r) => r.tenant_id));
+  ).bind(key).all<{ tenant_id: string }>()).results.map((r) => r.tenant_id));
+  const [audibleOn, abbOn] = await Promise.all([switchedOn(AUDIBLE_ALLOWED_KEY), switchedOn(ABB_ALLOWED_KEY)]);
 
   return c.json({
     selfId: c.get('userId'),
@@ -1815,6 +1820,7 @@ adminRoutes.get('/users', requireInstanceOwner, async (c) => {
       servers: u.tenant_id ? (serversByTenant[u.tenant_id] ?? []) : [],
       bookCount: u.tenant_id ? (bookByTenant[u.tenant_id] ?? 0) : 0,
       audibleAllowed: !!u.tenant_id && audibleOn.has(u.tenant_id),
+      abbAllowed: !!u.tenant_id && abbOn.has(u.tenant_id),
     })),
   });
 });
@@ -1829,6 +1835,19 @@ adminRoutes.post('/tenants/:id/audible', requireInstanceOwner, async (c) => {
   if (!t) return c.json({ error: 'Library not found' }, 404);
   const body = await c.req.json().catch(() => ({})) as { enabled?: unknown };
   await setTenantSetting(c.env, tenantId, AUDIBLE_ALLOWED_KEY, body.enabled === true ? '1' : '0');
+  return c.json({ ok: true, enabled: body.enabled === true });
+});
+
+// Let a library use AudioBookBay and the torrent services (instance owner
+// only), off by default. Turning it off refuses every route of
+// src/routes/abb.ts but the settings probe; keys they saved stay stored,
+// sealed and unused, and work again when it is turned back on.
+adminRoutes.post('/tenants/:id/abb', requireInstanceOwner, async (c) => {
+  const tenantId = c.req.param('id');
+  const t = await c.env.DB.prepare('SELECT id FROM tenants WHERE id = ?').bind(tenantId).first<{ id: string }>();
+  if (!t) return c.json({ error: 'Library not found' }, 404);
+  const body = await c.req.json().catch(() => ({})) as { enabled?: unknown };
+  await setTenantSetting(c.env, tenantId, ABB_ALLOWED_KEY, body.enabled === true ? '1' : '0');
   return c.json({ ok: true, enabled: body.enabled === true });
 });
 

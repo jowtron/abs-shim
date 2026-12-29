@@ -191,9 +191,13 @@ try {
   await withServer(HERE, 'music', async (s) => {
     await makeMusic(s);
     fs.mkdirSync(path.join(dir, 'x'));
+    // Household B with the AudioBookBay switch on, as every household was
+    // before it (scripts/acquire has it off).
+    await s.sql(`INSERT INTO tenant_settings (tenant_id, key, value, updated_at) VALUES ('tnt_b', 'abb_allowed', '1', ?)`, T0);
     const now = await askAll(s);
     // Added since, and meant to be there: /api/librivox (scripts/librivox).
     for (const who of ['ada', 'ben', 'cy']) { const x = now.get(`${who} /api/admin/abb/settings`)!; x.body = x.body.replace('"canLibrivox":true,', ''); const y = now.get(`${who} /api/capabilities`)!; y.body = y.body.replace('"librivox":{"search":true,"browse":true},', ''); }
+    { const x = now.get('ada /api/admin/users')!; x.body = x.body.replace(/,"abbAllowed":(true|false)/g, ''); x.type = old.get('ada /api/admin/users')!.type; }
     const d = differing(old, now);
     for (const k of d.slice(0, 5)) console.log(`--- ${k}\nold ${JSON.stringify(old.get(k)).slice(0, 600)}\nnew ${JSON.stringify(now.get(k)).slice(0, 600)}`);
     check(`1 with music there, ${old.size} answers are the same bytes as before`, d.length === 0, d.join(' | '));

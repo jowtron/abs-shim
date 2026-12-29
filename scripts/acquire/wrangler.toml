@@ -1,0 +1,47 @@
+# The local Rhapsode the tests of the AudioBookBay switch run. Never deployed:
+# no routes, no crons, no real database id, every secret made up.
+name = "rhapsode-acquire-test"
+main = "dev-worker.ts"
+compatibility_date = "2026-04-15"
+
+[vars]
+JWT_SECRET = "made-up-for-local-tests-only-0123456789"
+SETTINGS_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+PUBLIC_ORIGIN = "http://127.0.0.1"
+PCLOUD_CLIENT_ID = "made-up"
+PCLOUD_CLIENT_SECRET = "made-up"
+ROUTER_TOKEN = "made-up"
+OPS_ACCESS_TEAM_DOMAIN = "team.invalid"
+OPS_ALLOWED_EMAILS = "ops@example.invalid"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rhapsode-mp4-local"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../migrations"
+
+[[r2_buckets]]
+binding = "COVERS"
+bucket_name = "local-covers"
+[[r2_buckets]]
+binding = "AUDIBLE_STAGING"
+bucket_name = "local-staging"
+
+[[durable_objects.bindings]]
+name = "SESSION"
+class_name = "ListeningSessionDO"
+[[durable_objects.bindings]]
+name = "SIGNUP_LIMITER"
+class_name = "SignupRateLimitDO"
+[[durable_objects.bindings]]
+name = "ARCHIVE_EXTRACT"
+class_name = "ArchiveExtractDO"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ListeningSessionDO", "SignupRateLimitDO", "ArchiveExtractDO"]
+
+[assets]
+directory = "../../web"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"

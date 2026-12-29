@@ -10,6 +10,7 @@ import {
   withCoverUrls, coversPending, coverStore, coverFailed, coverStats,
   detailClaim, detailSubmit, noteCoverStored, noteCoverFailed, type DetailSubmission,
 } from '../lib/abb-catalog';
+import { acquireAllowed } from '../lib/acquire';
 import { sealSecret, openSecret, secretsConfigured } from '../lib/secret-box';
 import { wharfConfigured } from '../lib/wharf';
 import { rdUser, audioFiles, extOf, AUDIO_EXT, ARCHIVE_EXT } from '../lib/realdebrid';
@@ -49,6 +50,16 @@ abbRoutes.use('*', async (c, next) => {
   await next();
 });
 
+// Everyone else needs their household's switch (src/lib/acquire.ts). A node
+// works for the whole catalogue, not for a household, so its key is enough.
+// GET settings answers everybody: it is the probe Pholia and /admin make, and
+// their podcast and LibriVox features hang on it. It asks the switch itself.
+abbRoutes.use('*', async (c, next) => {
+  const probe = c.req.path === '/api/admin/abb/settings' && (c.req.method === 'GET' || c.req.method === 'HEAD');
+  if (c.get('nodeName') || probe || await acquireAllowed(c.env, c.get('tenantId'))) return next();
+  return c.json({ error: "This isn't turned on for this library" }, 403);
+});
+
 // The node routes answer a keyed node, or the tenant owner (the Mac's cover
 // runner, and nodes not yet given a key, still sign in as the owner).
 // Returns the node's name ('' when the owner sent none), or null = refuse.
@@ -62,6 +73,7 @@ function catalogNode(c: Context<{ Bindings: Env; Variables: AuthVars }>, given: 
 const K = { user: 'abb_username', pass: 'abb_password', rd: 'rd_token', tb: 'torbox_token', cookie: 'abb_cookie' } as const;
 
 type Creds = { abbUsername: string | null; abbPassword: string | null; rdToken: string | null; tbToken: string | null };
+const NO_CREDS: Creds = { abbUsername: null, abbPassword: null, rdToken: null, tbToken: null };
 
 // Password, token and session cookie are encrypted at rest (secret-box);
 // the username is not a secret and stays readable.
@@ -139,8 +151,15 @@ const originOf = (url: string) => new URL(url).origin;
 // /api/podcasts takes `follow: false`, so a podcast-directory result can be
 // opened as a show page without following it; Pholia then searches the
 // directory from its ordinary search and drops the "+".
+//
+// A household without the switch is told `abbAllowed: false` and that nothing
+// is set up, whatever it saved while it was on. canGrab still says only what
+// the caller's role allows: Pholia shows its podcast tools on it (archiving,
+// "Check for new", "Play without ads", skipping), and hides its Add screen
+// because there is no `debrid`.
 abbRoutes.get('/settings', async (c) => {
-  const creds = await loadCreds(c.env, c.get('tenantId'));
+  const allowed = await acquireAllowed(c.env, c.get('tenantId'));
+  const creds = allowed ? await loadCreds(c.env, c.get('tenantId')) : NO_CREDS;
   const isOwner = c.get('tenantRole') === 'owner';
   const membersMayAdd = await membersCanAdd(c.env, c.get('tenantId'));
   return c.json({
@@ -152,7 +171,7 @@ abbRoutes.get('/settings', async (c) => {
     tbTokenSet: !!creds.tbToken,
     debrid: debridKind(creds),
     debridName: DEBRID_NAMES[debridKind(creds) ?? 'realdebrid'],
-    canEdit: isOwner,
+    canEdit: allowed && isOwner,
     canGrab: isOwner || membersMayAdd,
     canDelete: isOwner,
     canSubscribe: true,
@@ -165,6 +184,7 @@ abbRoutes.get('/settings', async (c) => {
     canListenAnalyse: wharfConfigured(c.env),
     membersCanAdd: membersMayAdd,
     encryptionConfigured: secretsConfigured(c.env),
+    ...(allowed ? {} : { abbAllowed: false }),
   });
 });
 
