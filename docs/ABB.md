@@ -2,6 +2,18 @@
 
 Moved out of CLAUDE.md on 2026-12-01 to keep it under the size limit; verbatim text. CLAUDE.md keeps a short summary and the rules that must not be broken.
 
+## Who may use it
+
+A household needs the switch (since 2026-12-29). The instance owner's own household always has it; any other only once the instance owner turns on "May use AudioBookBay" in /admin → All accounts (`POST /api/admin/tenants/:id/abb {enabled}`, `requireInstanceOwner`; tenant setting `abb_allowed`; `abbAllowed` in `GET /api/admin/users`). Off by default. The rule is `acquireAllowed(env, tenantId)` in `src/lib/acquire.ts`, the same as Audible's.
+
+- Without it every route under `/api/admin/abb` answers 403 `{"error": "This isn't turned on for this library"}`, to the household's owner and members alike. The check sits in `abbRoutes.use('*')`, after sign-in, so a new route there is covered by itself. **Anything elsewhere that uses the listings or a torrent service for a household must ask `acquireAllowed` too.**
+- **`GET /api/admin/abb/settings` answers 200 to everyone, and must go on doing so**: Pholia's podcast and LibriVox features hang on it. Without the switch it adds `abbAllowed: false` and says nothing is set up (`debrid: null`, no key, `canEdit: false`), which is what hides Pholia's Add screen and /admin's row. With the switch there is no `abbAllowed` field. `canGrab` keeps saying what the caller's role allows, because Pholia shows its podcast tools on it (archiving, "Check for new", "Play without ads", skipping): never make it depend on the switch.
+- Node keys are not affected: a node works for the whole catalogue, not for a household.
+- Borrowing a listing's cover for a book with no picture (the cover route and "Warm cover cache") needs the switch; without it the book gets the placeholder. A cover borrowed while it was on is an ordinary kept cover and stays.
+- `/public/abb-cover/:file` and "From a link" (`fetch-url/*`) are not behind it.
+- Turning it off deletes nothing: saved keys stay sealed and unused, and work again when it is turned back on.
+- Test: `npx tsx scripts/acquire/server.test.ts`. It fails when a route is added to `src/routes/abb.ts` and not to its list.
+
 ## Grabs
 
 **Stopping duplicates before they reach pCloud (2026-09-06).** The real cause was a grab that missed tracks: the fix is to run it again from the "On Real-Debrid" panel, but the second pass recomputed its destination and filed the stragglers as a *new* book. `abb_grabs` (migration 0013) remembers which folder each info hash landed in, `fetch-url/start` records it (`sourceHash`/`sourceTitle`), and `GET /api/admin/abb/grabs?hash=&title=&folderName=` is asked before any torrent is added:
