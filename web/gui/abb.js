@@ -9,6 +9,13 @@ const A = { set: null, facets: null, q: '', lang: null, cat: '', fmt: '', mode: 
 let SERVICE = 'the torrent service';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Whether to offer it: the server's owner allows it for each household. The
+// routes refuse by themselves; this only decides what is shown.
+export async function abbAllowed() {
+  try { return (await api('/api/admin/abb/settings')).abbAllowed !== false; } catch (e) { if (e.status === 401) throw e; return true; }
+}
+export const abbRefused = () => page(`${back('#/add', 'Add')}${head('AudioBookBay')}${banner('hold', 'lock', 'This is not on for this library.', 'The person who runs this server can allow it.')}`, true);
+
 export async function abb() {
   const [set, facets] = await Promise.all([api('/api/admin/abb/settings'), ok(api('/api/admin/abb/catalog/categories'))]);
   A.set = set; A.facets = facets?.total ? facets : null; SERVICE = set.debrid ? set.debridName : 'the torrent service';

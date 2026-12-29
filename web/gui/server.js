@@ -1,10 +1,11 @@
 // The pages of the person who runs this server. The catalogue is also open to
 // the owner of a library, as its routes are (src/routes/abb.ts).
 import { S, acts, again, ago, api, ask, back, banner, bytes, can, changes, closeSheets, day, empty, esc, field, head, ic, kv, many, num, ok, page, poll, put, rowLink, rows, screens, seg, sheet, st, submits, thread, toast, values, when } from './core.js';
+import { abbAllowed, abbRefused } from './abb.js';
 
 const sub = (title, line, body, narrow = true) => page(`${back(can.root ? '#/server' : '#/add/abb', can.root ? 'This server' : 'AudioBookBay')}${head(title, line)}${body}`, narrow);
 screens.server = async (p) => {
-  if (p[0] === 'catalogue' && can.own) return catalogue();
+  if (p[0] === 'catalogue' && can.own) return can.root || await abbAllowed() ? catalogue() : abbRefused();
   if (!can.root) return page(`${head('This server')}${banner('hold', 'lock', 'Only the person who runs this server can open this.')}`, true);
   return (({ signups, users, space, pcloud })[p[0]] ?? overview)();
 };
@@ -51,7 +52,7 @@ acts.user = (el) => {
   const items = [
     ...(pending ? [row('gosignups', 'user', 'Approve or reject', 'Their request is still waiting.')] : []),
     ...(pending || u.isLocked ? [] : [row('resetlink', 'link', 'Make a password reset link', u.email ? 'They can also use “Forgot password?” themselves.' : 'They have no email, so this is their only way back in.')]),
-    ...(u.role === 'owner' && u.tenantId && !admin && !pending ? [`<label class="row"><span class="ico">${ic.book}</span><span class="w"><b>May import from Audible</b><span>Their Audible sign-in is then kept on your import machine.</span></span><span class="end switch"><input type="checkbox" role="switch" data-change="audibleok" data-v="${esc(u.tenantId)}"${u.audibleAllowed ? ' checked' : ''}></span></label>`] : []),
+    ...(u.role === 'owner' && u.tenantId && !admin && !pending ? [`<label class="row"><span class="ico">${ic.book}</span><span class="w"><b>May import from Audible</b><span>Their Audible sign-in is then kept on your import machine.</span></span><span class="end switch"><input type="checkbox" role="switch" data-change="audibleok" data-v="${esc(u.tenantId)}"${u.audibleAllowed ? ' checked' : ''}></span></label>`, `<label class="row"><span class="ico">${ic.search}</span><span class="w"><b>May use AudioBookBay</b><span>Search it, and fetch books with their own torrent service key.</span></span><span class="end switch"><input type="checkbox" role="switch" data-change="abbok" data-v="${esc(u.tenantId)}"${u.abbAllowed ? ' checked' : ''}></span></label>`] : []),
     ...(self ? [] : u.isLocked ? [row('unlock', 'lock', 'Unlock this account', 'They can sign in and listen again.')] : [row('lock', 'lock', 'Lock this account', 'They can’t sign in or listen until you unlock it. Nothing is deleted.')]),
   ];
   sheet(`<h2>${esc(u.username)}</h2><p class="muted">${esc(u.email || 'No email on this account')} · ${esc(u.tenantName ?? 'no household')}${u.role ? `, ${esc(u.role)}` : ''}${u.lastSeen ? ` · seen ${ago(u.lastSeen)}` : ''}</p><p data-pad>${st(...state(u))}</p>${items.length ? rows(items) : ''}<div class="acts"><button type="button" class="btn quiet" data-act="close">Close</button></div>`);
@@ -60,6 +61,7 @@ acts.gosignups = () => { location.hash = '#/server/signups'; };
 acts.lock = async (el) => { const u = one(el.dataset.v); if (!await ask(`Lock ${u.username}?`, '<p>They can’t sign in or listen, in any app, until you unlock them. Nothing is deleted.</p>', 'Lock account')) return; await user(u.id, 'lock'); toast(`${u.username} is locked`); await again(); };
 acts.unlock = async (el) => { const u = one(el.dataset.v); await user(u.id, 'unlock'); closeSheets(); toast(`${u.username} is unlocked`); await again(); };
 changes.audibleok = async (el) => { await api(`/api/admin/tenants/${encodeURIComponent(el.dataset.v)}/audible`, { body: { enabled: el.checked } }); const u = U.users.find((x) => x.tenantId === el.dataset.v && x.role === 'owner'); if (u) u.audibleAllowed = el.checked; toast(el.checked ? 'They may import from Audible' : 'Audible import is off for them. Accounts they linked stay until removed.'); };
+changes.abbok = async (el) => { await api(`/api/admin/tenants/${encodeURIComponent(el.dataset.v)}/abb`, { body: { enabled: el.checked } }); const u = U.users.find((x) => x.tenantId === el.dataset.v && x.role === 'owner'); if (u) u.abbAllowed = el.checked; toast(el.checked ? 'They may use AudioBookBay' : 'AudioBookBay is off for them. Keys they saved are kept, unused.'); };
 acts.resetlink = async (el) => {
   const u = one(el.dataset.v), r = await user(u.id, 'reset-link');
   sheet(`<h2>Reset link for ${esc(u.username)}</h2><p class="muted">Whoever opens it chooses a new password for ${esc(u.username)}. It works once, until ${when(r.expiresAt).replace(/^(at|on) /, '')}, and signs them out everywhere when used.</p><div class="card flush" data-pad><dl>${kv('Reset link', r.url)}</dl></div><p class="note">Send it only to them. Throwing it away cancels it.</p><div class="acts"><button type="button" class="btn quiet" data-act="droplink" data-v="${esc(u.id)}">Throw it away</button><button type="button" class="btn" data-act="close">Keep it</button></div>`);
