@@ -118,7 +118,7 @@ async function askAll(s: Rhapsode, people: Array<Who | 'node'>, out = new Map<st
   await s.json('/__test/freeze', { body: NOW });
   for (const who of people) {
     for (const [, method, p, body] of who === 'node' ? NODE : [PROBE, ...NODE, ...REST, PROBE]) out.set(`${who} ${method} ${p} ${JSON.stringify(body) ?? ''}`, await ask(s, '/api/admin/abb/' + p, who, method, body));
-    if (who !== 'node') for (const p of ['/api/capabilities', '/api/admin/storage/status', `/api/items/${who === 'ada' || who === 'ben' ? 'tnt_a' : 'tnt_b'}-1/cover`]) out.set(`${who} ${p}`, await ask(s, p, who));
+    if (who !== 'node') for (const p of ['/api/capabilities', '/api/admin/storage/status']) out.set(`${who} ${p}`, await ask(s, p, who));
   }
   await s.json('/__test/freeze', { body: null });
   return out;
@@ -204,7 +204,13 @@ try {
     report('3 on: the other household', old, await askAll(s, ['cy', 'dee']));
 
     // 4, switched on
-    same('4 on: “warm covers” borrows the listing’s', (await warm('cy')).fromCatalog, 2);
+    // The cover route borrows by itself. The old code answered 500 here: it
+    // looked the book up in the household of a caller it doesn't know.
+    same('4 on: a book nobody warmed gets the listing’s cover when it is asked for', await cover('tnt_b-1'), [200, 'image/webp']);
+    let kept1: unknown[] = [];
+    for (let i = 0; i < 50 && !kept1.length; i++) { kept1 = await s.json('/__test/r2?p=covers/tnt_b'); if (!kept1.length) await new Promise((r) => setTimeout(r, 100)); }
+    same('4 on: and it is kept', kept1.length, 1);
+    same('4 on: “warm covers” borrows only the other', (await warm('cy')).fromCatalog, 1);
     same('4 on: and that is the cover', await cover('tnt_b-2'), [200, 'image/webp']);
 
     // 5

@@ -10,6 +10,7 @@ A household needs the switch (since 2026-12-29). The instance owner's own househ
 - **`GET /api/admin/abb/settings` answers 200 to everyone, and must go on doing so**: Pholia's podcast and LibriVox features hang on it. Without the switch it adds `abbAllowed: false` and says nothing is set up (`debrid: null`, no key, `canEdit: false`), which is what hides Pholia's Add screen and /admin's row. With the switch there is no `abbAllowed` field. `canGrab` keeps saying what the caller's role allows, because Pholia shows its podcast tools on it (archiving, "Check for new", "Play without ads", skipping): never make it depend on the switch.
 - Node keys are not affected: a node works for the whole catalogue, not for a household.
 - Borrowing a listing's cover for a book with no picture (the cover route and "Warm cover cache") needs the switch; without it the book gets the placeholder. A cover borrowed while it was on is an ordinary kept cover and stays.
+- Until 2026-12-29 the cover route answered 500 whenever it tried to borrow: it is a public route, and it looked the book up in the household of a caller it doesn't have. It now uses the book's own (`trow.tenant_id`). Only "Warm cover cache" worked before.
 - `/public/abb-cover/:file` and "From a link" (`fetch-url/*`) are not behind it.
 - Turning it off deletes nothing: saved keys stay sealed and unused, and work again when it is turned back on.
 - Test: `npx tsx scripts/acquire/server.test.ts`. It fails when a route is added to `src/routes/abb.ts` and not to its list.

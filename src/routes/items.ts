@@ -162,7 +162,7 @@ itemRoutes.get('/:id/cover', async (c) => {
   // shows within minutes.
   if (!cover) {
     if (!(await acquireAllowed(c.env, trow.tenant_id))) return placeholderImage();
-    const meta = await getBookMetadata(c.env, id, c.get('tenantId'));
+    const meta = await getBookMetadata(c.env, id, trow.tenant_id);
     const fromCatalog = await findCatalogCover(c.env, { title: meta?.title ?? null, author: meta?.author_name ?? null });
     if (!fromCatalog) return c.json({ error: 'No embedded cover, and no matching AudioBookBay listing' }, 404);
     cover = { bytes: new Uint8Array(fromCatalog.bytes), mimeType: fromCatalog.contentType };
