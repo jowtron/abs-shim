@@ -72,7 +72,7 @@ For backends that can't 302 directly (WebDAV), `proxy-url.ts` mints HMAC-signed 
 - Everything that comes from tags, feeds, stations or people goes through `esc()`.
 - The page only HIDES what a role can't do; the tiers are the routes' ("Roles inside a tenant").
 - A new module goes in `MODULES` in `gui-html.ts` (a test compares them).
-- Nothing about AudioBookBay or debrid on the landing page, its head, the share picture or `/api/capabilities` (a test greps).
+- The landing page tells of the built-in LibriVox library (Joseph, 2026-12-29). Nothing about AudioBookBay or debrid on the landing page, its head, the share picture or `/api/capabilities` (a test greps).
 - `/api/admin/libraries/:id/last-scan` (table `library_scans`, migration 0042) keeps the last report of each audiobook library. A scan still lives inside one request, so the page says to keep it open. Each book is in the library as soon as it has been read. Music differs: its Worker scans by itself, and albums enter during the first scan after about a minute.
 - `POST /api/admin/storage/folder/:id/test` tries saved storage; a storage's error text always goes through `tidyStorageError` (S3's XML repeats the access key id).
 - Music and radio come from the music Worker's `/music/api/*` on the same origin. Stations belong to a person, not a household.

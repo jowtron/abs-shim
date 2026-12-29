@@ -8,7 +8,8 @@
 // it at the first one.
 //
 // Nothing here may mention AudioBookBay, torrent services, Audible or any way
-// of acquiring books. Keep the claims true: only apps that were tried are
+// of acquiring books, except LibriVox (public domain; Joseph asked for it on
+// 2026-12-29). Keep the claims true: only apps that were tried are
 // named as tried. No script; it follows the device's light or dark by CSS
 // (web/gui/tokens.css, web/gui/landing.css).
 export const LANDING_HTML = `<!doctype html>
@@ -17,9 +18,9 @@ export const LANDING_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rhapsode · Private server for audiobooks, podcasts and music</title>
-<meta name="description" content="A private server for audiobooks, podcasts and music. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
+<meta name="description" content="A private server for audiobooks, podcasts and music, with the free LibriVox library built in. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
 <meta property="og:title" content="Rhapsode">
-<meta property="og:description" content="A private server for audiobooks, podcasts and music. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
+<meta property="og:description" content="A private server for audiobooks, podcasts and music, with the free LibriVox library built in. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
 <meta property="og:image" content="https://rhapsode.jderrick.app/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -43,7 +44,7 @@ export const LANDING_HTML = `<!doctype html>
     <section class="hero">
       <div class="name"><img src="/icon-512.png" alt="" width="120" height="120"><h1>Rhapsode</h1></div>
       <p class="etym"><span lang="grc">ῥαψῳδός</span> · rhapsode, “song-stitcher”: a reciter of Homer</p>
-      <p class="lede">A private server for your audiobooks, podcasts and music. The files stay in storage you already have, and ordinary listening apps connect to it.</p>
+      <p class="lede">A private server for your audiobooks, podcasts and music. The files stay in storage you already have, and ordinary listening apps connect to it. The free LibriVox library is built in.</p>
       <div class="cta"><a class="btn" href="/admin">Sign in</a><a class="btn quiet" href="/signup">Ask for an account</a></div>
       <p class="small">Accounts are by invitation, or by a request that is looked at before it works.</p>
     </section>
@@ -70,6 +71,9 @@ export const LANDING_HTML = `<!doctype html>
         <li>Stars, ratings, playlists and internet radio stations, each person their own.</li>
         <li>Added in December 2026. It has not been through everyday use yet, so expect rough edges.</li></ul></section>
     </div>
+
+    <h2>Free audiobooks, built in</h2>
+    <section class="card"><h3>The LibriVox library</h3><p><a href="https://librivox.org">LibriVox</a> volunteers record books that are in the public domain: more than 20,000 so far, from Sherlock Holmes to Moby Dick. In <a href="https://pholia.jderrick.app">Pholia</a> you can search them, or browse by genre, author, reader and language, and start listening straight away. Nothing has to be downloaded and none of your storage is used: they play from the Internet Archive, by way of Rhapsode. Add one to your library and it appears in your other audiobook apps too.</p></section>
 
     <h2>Who it is for</h2>
     <div class="two">
@@ -98,7 +102,7 @@ export const LANDING_HTML = `<!doctype html>
     </ol>
     <div class="cta" data-pad2><a class="btn" href="/admin">Sign in</a><a class="btn quiet" href="/signup">Ask for an account</a></div>
   </main>
-  <footer><span>Rhapsode is not made by, or connected with, the Audiobookshelf or Subsonic projects. It speaks their APIs.</span><nav aria-label="Footer"><a href="https://pholia.jderrick.app">Pholia</a><a href="https://luciola.jderrick.app">Luciola</a><a href="/admin">Sign in</a></nav></footer>
+  <footer><span>Rhapsode is not made by, or connected with, the Audiobookshelf, Subsonic or LibriVox projects.</span><nav aria-label="Footer"><a href="https://pholia.jderrick.app">Pholia</a><a href="https://luciola.jderrick.app">Luciola</a><a href="/admin">Sign in</a></nav></footer>
 </div>
 </body>
 </html>`;
