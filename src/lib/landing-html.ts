@@ -17,10 +17,10 @@ export const LANDING_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rhapsode · Private server for audiobooks, podcasts and music</title>
-<meta name="description" content="A private server for audiobooks, podcasts and music, with the free LibriVox library built in. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
+<title>Rhapsode · Private server for audiobooks, podcasts, music and radio</title>
+<meta name="description" content="A private server for audiobooks, podcasts, music and internet radio, with the free LibriVox library built in. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
 <meta property="og:title" content="Rhapsode">
-<meta property="og:description" content="A private server for audiobooks, podcasts and music, with the free LibriVox library built in. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
+<meta property="og:description" content="A private server for audiobooks, podcasts, music and internet radio, with the free LibriVox library built in. The files stay in your own storage, and Audiobookshelf and Subsonic apps connect to it. By invitation.">
 <meta property="og:image" content="https://rhapsode.jderrick.app/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -44,7 +44,7 @@ export const LANDING_HTML = `<!doctype html>
     <section class="hero">
       <div class="name"><img src="/icon-512.png" alt="" width="120" height="120"><h1>Rhapsode</h1></div>
       <p class="etym"><span lang="grc">ῥαψῳδός</span> · rhapsode, “song-stitcher”: a reciter of Homer</p>
-      <p class="lede">A private server for your audiobooks, podcasts and music. The files stay in storage you already have, and ordinary listening apps connect to it. The free LibriVox library is built in.</p>
+      <p class="lede">A private server for your audiobooks, podcasts, music and radio stations. The files stay in storage you already have, and ordinary listening apps connect to it. The free LibriVox library is built in.</p>
       <div class="cta"><a class="btn" href="/admin">Sign in</a><a class="btn quiet" href="/signup">Ask for an account</a></div>
       <p class="small">Accounts are by invitation, or by a request that is looked at before it works.</p>
     </section>
@@ -68,17 +68,20 @@ export const LANDING_HTML = `<!doctype html>
         <li>Episodes play from their publisher. With pCloud, copies of new episodes can be kept.</li></ul></section>
       <section class="card"><h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>Music <span class="tag">New</span></h3><ul>
         <li><b>FLAC, mp3, m4a, Ogg and Opus</b>, sorted into albums and artists from their tags, or browsed by folder.</li>
-        <li>Stars, ratings, playlists and internet radio stations, each person their own.</li>
+        <li>Stars, ratings and playlists, each person their own.</li>
         <li>Added in December 2026. It has not been through everyday use yet, so expect rough edges.</li></ul></section>
     </div>
 
     <h2>Free audiobooks, built in</h2>
     <section class="card"><h3>The LibriVox library</h3><p><a href="https://librivox.org">LibriVox</a> volunteers record books that are in the public domain: more than 20,000 so far, from Sherlock Holmes to Moby Dick. In <a href="https://pholia.jderrick.app">Pholia</a> you can search them, or browse by genre, author, reader and language, and start listening straight away. Nothing has to be downloaded and none of your storage is used: they play from the Internet Archive, by way of Rhapsode. Add one to your library and it appears in your other audiobook apps too.</p></section>
 
+    <h2>Internet radio</h2>
+    <section class="card"><h3>Your own list of stations</h3><p>Search the public <a href="https://www.radio-browser.info">Radio Browser</a> directory by name or by kind of music, or add a station by its address. Each person keeps their own list, and every music app they are signed in to shows it. In <a href="https://luciola.jderrick.app">Luciola</a> you also see what is playing, for stations that say so. The sound comes straight from the station; one without a secure address is passed on by Rhapsode, so that it plays in a browser too.</p></section>
+
     <h2>Who it is for</h2>
     <div class="two">
       <section class="card"><h3>Someone who already has the files</h3><p>You keep audiobooks or music in cloud storage or on a NAS, and you want to listen in a proper app on your phone without running a server at home. Rhapsode runs on Cloudflare, so there is no machine of yours to keep switched on, updated or reachable.</p></section>
-      <section class="card"><h3>A household</h3><p>Invite the people you live with. Everyone hears the same libraries and keeps their own place in each book, their own podcast list, and their own stars and playlists. The owner decides whether members may add books.</p></section>
+      <section class="card"><h3>A household</h3><p>Invite the people you live with. Everyone hears the same libraries and keeps their own place in each book, their own podcast list, and their own stars, playlists and radio stations. The owner decides whether members may add books.</p></section>
     </div>
 
     <h2>Storage it reads</h2>
