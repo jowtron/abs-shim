@@ -409,6 +409,7 @@ async function bridge(s: Rhapsode): Promise<void> {
   check('5 and refuses anything else', await v('verifyToken', tokens.ada.slice(0, -3) + 'AAA') === null && await v('verifyToken', '') === null && await v('verifyToken', null) === null);
   check('5 getAccount', JSON.stringify(await v('getAccount', 'ada')) === JSON.stringify(ada) && await v('getAccount', 'nobody') === null);
   check('5 canAdmin is the owner of that household', [await v('canAdmin', 'ada', 'tnt_a'), await v('canAdmin', 'ben', 'tnt_a'), await v('canAdmin', 'ada', 'tnt_b'), await v('canAdmin', 'cy', 'tnt_b')].join() === 'true,false,false,true');
+  check('5 isInstanceOwner is who runs the instance, and not every household\'s owner', [await v('isInstanceOwner', 'ada'), await v('isInstanceOwner', 'ben'), await v('isInstanceOwner', 'cy'), await v('isInstanceOwner', 'nobody')].join() === 'true,false,false,false');
   const a = await v('listMusicFolders', 'tnt_a'), b = await v('listMusicFolders', 'tnt_b');
   check('5 listMusicFolders is one household, music only, no credentials', a.length === 3 && b.length === 1 && b[0].folderId === music.fCy && !/secret|m-key|f-dav|books/.test(JSON.stringify([a, b])), JSON.stringify(a));
   const dav = await v('getFolderConfig', music.fDav, 'tnt_a'), pc = await v('getFolderConfig', music.fPc, 'tnt_a');

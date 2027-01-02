@@ -48,6 +48,13 @@ export class MusicBridge extends WorkerEntrypoint<Env> {
     return !!a && a.active && a.tenantId === tenantId && a.role === 'owner';
   }
 
+  // Whether this person runs the whole instance, as requireInstanceOwner has
+  // it: for the few things over there that are theirs alone.
+  async isInstanceOwner(userId: string): Promise<boolean> {
+    const u = await findUserById(this.env, String(userId));
+    return !!u && usable(u) && (u.type === 'root' || u.type === 'admin');
+  }
+
   // Without credentials: what a page may show.
   async listMusicFolders(tenantId: string): Promise<BridgeFolder[]> {
     return (await listMusicFolderRows(this.env, String(tenantId))).map((f) => ({
