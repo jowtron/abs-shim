@@ -22,6 +22,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { derivedId } from '../../src/lib/ids';
+import { collectAudioFiles } from '../../src/scanner/scan';
 import { check, verdict } from '../opus-mp4/fixtures';
 import { DAV, freePorts, Rhapsode, Storage } from '../opus-mp4/harness';
 
@@ -206,6 +207,7 @@ try {
     await cron(s);
     await admin(s);
     await page(s);
+    await recordings();
     await bridge(s);
     await accountChanges(s);
     check('nothing was asked of the outside world', (await s.json<string[]>('/__test/refused')).filter((h) => h !== '127.0.0.1').length === 0, JSON.stringify(await s.json('/__test/refused')));
@@ -389,6 +391,15 @@ async function page(s: Rhapsode): Promise<void> {
   } finally { lists.closeAllConnections(); lists.close(); }
 }
 
+// ── 3, the scan ──
+async function recordings(): Promise<void> {
+  const names = ['Radio recordings/Eastside/2027-01-05 19.00 Jazz.m4a', 'Shelf/Radio recordings/x/a.mp3', 'A Book/Radio recordings.mp3', 'Radio recordings of old/one.mp3', 'B.m4b'];
+  const files = names.map((relPath) => ({ relPath, isDir: false }));
+  const walk = { async *walkAudiobookFiles() { yield* files; }, listFolder: async () => [] }, list = { listFolder: async (at: string) => (at ? [] : files) };
+  const got = await Promise.all([collectAudioFiles(walk, ''), collectAudioFiles(list, '')]);
+  check('3 a scan passes over what the radio recorder keeps in the same storage, and over nothing else', got.every((g) => g.map((e) => e.relPath).join() === names.slice(2).join()), JSON.stringify(got));
+}
+
 // ── 5 ──
 async function bridge(s: Rhapsode): Promise<void> {
   const call = async (fn: string, ...args: unknown[]) => s.json('/__test/bridge', { body: { fn, args } });
@@ -403,8 +414,22 @@ async function bridge(s: Rhapsode): Promise<void> {
   const dav = await v('getFolderConfig', music.fDav, 'tnt_a'), pc = await v('getFolderConfig', music.fPc, 'tnt_a');
   check('5 getFolderConfig has what an adapter needs', dav.provider === 'webdav' && dav.config.password === 'm-secret' && pc.provider === 'pcloud_oauth' && pc.accessToken === 'pcloud-secret' && pc.apiHost === '127.0.0.1:1' && pc.config.rootPath === '/Music', JSON.stringify([Object.keys(dav), Object.keys(pc)]));
   check('5 never for another household, nor for audiobook storage', (await Promise.all([v('getFolderConfig', music.fDav, 'tnt_b'), v('getFolderConfig', music.fCy, 'tnt_a'), v('getFolderConfig', 'f-dav', 'tnt_a'), v('getFolderConfig', 'f-pc', 'tnt_a')])).every((x) => x === null));
+  // Where the radio recordings go: any storage that can be written to.
+  const w = await v('listWritableFolders', 'tnt_a'), w2 = await v('listWritableFolders', 'tnt_b');
+  check('5 listWritableFolders: every kind of library, pCloud first, then S3, then WebDAV, oldest first, no credentials', w.map((f: { folderId: string }) => f.folderId).join() === ['f-pc', music.fPc, music.fS3, 'f-dav', music.fDav].join()
+    && w.map((f: { kind: string }) => f.kind).join() === 'book,music,music,book,music' && !/secret|m-key|f-pod/.test(JSON.stringify(w)), JSON.stringify(w));
+  check('5 and one household only', w2.map((f: { folderId: string }) => f.folderId).join() === ['f-cy', music.fCy].join(), JSON.stringify(w2));
+  const wd = await v('getWritableFolderConfig', 'f-dav', 'tnt_a'), wp = await v('getWritableFolderConfig', 'f-pc', 'tnt_a');
+  check('5 getWritableFolderConfig has what an adapter needs', wd.provider === 'webdav' && wd.config.password === DAV.password && wp.accessToken === 'pcloud-secret' && wp.config.rootPath === '/Audiobooks', JSON.stringify([Object.keys(wd), Object.keys(wp)]));
+  check('5 never for another household, nor for storage that can\'t be written to', (await Promise.all([v('getWritableFolderConfig', 'f-dav', 'tnt_b'), v('getWritableFolderConfig', 'f-cy', 'tnt_a'), v('getWritableFolderConfig', 'f-pod', 'tnt_a'), v('getWritableFolderConfig', '', 'tnt_a')])).every((x) => x === null));
+  await s.sql(`UPDATE oauth_profiles SET tenant_id = 'tnt_b' WHERE id = 'pc'`);
+  const without = await v('listWritableFolders', 'tnt_a');
+  check('5 a pCloud folder without its connection is no such storage', without.length === 3 && await v('getWritableFolderConfig', 'f-pc', 'tnt_a') === null, JSON.stringify(without));
+  await s.sql(`UPDATE oauth_profiles SET tenant_id = 'tnt_a' WHERE id = 'pc'`);
+  const inner = await call('folderConfig', { provider: 's3' }).catch(() => ({ error: 'refused' }));
+  check('5 the part that trusts a row can\'t be called', !!inner.error, JSON.stringify(inner));
   const proto = await call('env').catch(() => ({ error: 'refused' })), direct = await s.json('/__test/bridge-fetch');
-  check('5 it answers no requests, and hands out nothing but these five calls', !!proto.error && !!direct.error, JSON.stringify([proto, direct]));
+  check('5 it answers no requests, and hands out nothing but these seven calls', !!proto.error && !!direct.error, JSON.stringify([proto, direct]));
 }
 
 // ── 6 ──

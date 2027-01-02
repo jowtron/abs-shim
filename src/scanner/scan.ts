@@ -164,7 +164,15 @@ export async function runScan(env: Env, libraryId: string, tenantId: string): Pr
   return report;
 }
 
-async function collectAudioFiles(adapter: Awaited<ReturnType<typeof getAdapter>>, root: string): Promise<RemoteEntry[]> {
+// Radio the music Worker recorded into a household's storage, which may be an
+// audiobook library's: `Radio recordings/<station>/…`. Never a book. At any
+// depth, since one folder may be attached inside another.
+export const isRadioRecording = (relPath: string): boolean => /(^|\/)Radio recordings\//.test(relPath);
+
+export async function collectAudioFiles(adapter: Pick<Awaited<ReturnType<typeof getAdapter>>, 'walkAudiobookFiles' | 'listFolder'>, root: string): Promise<RemoteEntry[]> {
+  return (await everyAudioFile(adapter, root)).filter((e) => !isRadioRecording(e.relPath));
+}
+async function everyAudioFile(adapter: Parameters<typeof collectAudioFiles>[0], root: string): Promise<RemoteEntry[]> {
   const out: RemoteEntry[] = [];
   if (adapter.walkAudiobookFiles) {
     for await (const entry of adapter.walkAudiobookFiles(root)) {

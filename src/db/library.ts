@@ -161,6 +161,26 @@ export async function getMusicFolderRow(env: Env, id: string, tenantId: string):
   return env.DB.prepare(`${MUSIC_FOLDERS} WHERE lf.id = ? AND lf.tenant_id = ?`).bind(id, tenantId).first<MusicFolderRow>();
 }
 
+// Storage of any library that can be written to, for the music Worker's radio
+// recordings (src/music-bridge.ts). In the order one is picked where nobody
+// chose: as deliveryFolder (src/lib/audible-delivery.ts), pCloud first, then
+// S3, then WebDAV, the oldest first within each. A pCloud folder whose
+// connection was removed can't be written to and isn't here.
+export type WritableFolderRow = LibraryFolderRow & { provider: string; library_name: string; media_type: string };
+const WRITABLE_FOLDERS = `SELECT lf.*, l.name AS library_name, l.media_type
+  FROM library_folders lf JOIN libraries l ON l.id = lf.library_id AND l.tenant_id = lf.tenant_id AND l.provider <> 'librivox'
+  WHERE lf.tenant_id = ? AND (lf.provider IN ('s3', 'webdav') OR (lf.provider = 'pcloud_oauth'
+    AND EXISTS (SELECT 1 FROM oauth_profiles p WHERE p.id = lf.profile_id AND p.tenant_id = lf.tenant_id)))`;
+
+export async function listWritableFolderRows(env: Env, tenantId: string): Promise<WritableFolderRow[]> {
+  return (await env.DB.prepare(`${WRITABLE_FOLDERS} ORDER BY CASE lf.provider WHEN 'pcloud_oauth' THEN 0 WHEN 's3' THEN 1 ELSE 2 END, lf.added_at, lf.id`)
+    .bind(tenantId).all<WritableFolderRow>()).results;
+}
+
+export async function getWritableFolderRow(env: Env, id: string, tenantId: string): Promise<WritableFolderRow | null> {
+  return env.DB.prepare(`${WRITABLE_FOLDERS} AND lf.id = ?`).bind(tenantId, id).first<WritableFolderRow>();
+}
+
 // Attaching storage is the same for every kind of library, so its routes ask
 // for any of them.
 export async function getLibraryOfAnyKind(env: Env, id: string, tenantId: string): Promise<LibraryRow | null> {
